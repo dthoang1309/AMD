@@ -1,0 +1,14 @@
+fastapi
+uvicorn
+python-multipart
+psycopg[binary]
+pika
+boto3
+itsdangerous
+PyMuPDF
+Pillow
+pydantic
+httpx
+pytest
+
+pikepdf==10.18.1
