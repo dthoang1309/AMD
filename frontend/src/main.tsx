@@ -20,6 +20,7 @@ const templates: { id: Settings['template_id']; label: string; text: string; col
   { id: 'copyright', label: 'Copyright', text: '(c) Your Studio 2026', color: '#64746c', rotation: 0, position: 'bottom', size: 18 },
   { id: 'personalized', label: 'Personal copy', text: 'Prepared for Alex Morgan', color: '#64746c', rotation: 0, position: 'bottom', size: 20 },
 ];
+const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`;
 const states: Record<string, string> = { QUEUED: 'Waiting for a worker', PROCESSING: 'Applying your watermark', GENERATING_PREVIEW: 'Preparing your comparison', COMPLETED: 'Your document is ready', COMPLETED_WITH_PREVIEW_ERROR: 'Your PDF is ready; preview unavailable', FAILED: 'We could not finish this document' };
 
 function App() {
@@ -39,6 +40,7 @@ function App() {
   const [dragging, setDragging] = useState(false);
   const [page, setPage] = useState(saved?.page || 0);
   const imageText = useImageText(document, connected, page);
+  const [showRegions, setShowRegions] = useState(false);
   const [view, setView] = useState<'result' | 'compare'>(saved?.view || 'result');
   const input = useRef<HTMLInputElement>(null);
   const pendingRequest = useRef<{ signature: string; id: string } | null>(saved?.pendingRequest || null);
@@ -293,13 +295,16 @@ function App() {
           <div className="preview-toolbar"><div><span className="live-dot" /><strong>{finished ? 'Your finished document' : 'Document preview'}</strong><span className="preview-tag">{finished ? 'PROCESSED FILE' : 'LIVE DRAFT'}</span></div>{screen === 'result' && job?.preview_ready && <div className="view-toggle"><button className={view === 'result' ? 'active' : ''} onClick={() => setView('result')}>Result</button><button className={view === 'compare' ? 'active' : ''} onClick={() => setView('compare')}>Compare</button></div>}</div>
 
           {imageText.required && screen === 'customize' && <div className="image-text-status" role="status">
-            {imageText.pending ? 'Preparing content layers. Your preview will appear shortly...' : imageText.error ? <>{imageText.error} <button type="button" onClick={imageText.retry}>Retry layer preparation</button></> : 'Content layers ready. Opaque artwork covers the watermark naturally.'}
+            {imageText.pending ? 'Detecting text, framed tables and figures. Your preview will appear shortly...' : imageText.error ? <>{imageText.error} <button type="button" onClick={imageText.retry}>Retry layer preparation</button></> : imageText.layout ? <>
+              Detected {plural(imageText.layout.counts.text ?? 0, 'text line')}, {plural(imageText.layout.counts.table ?? 0, 'framed table')}, {plural(imageText.layout.counts.figure ?? 0, 'figure')} and {plural(imageText.layout.counts.panel ?? 0, 'colour panel')} on this page. They stay above the watermark; each panel keeps its text and images together.
+              <button type="button" aria-pressed={showRegions} onClick={() => setShowRegions(value => !value)}>{showRegions ? 'Hide detected regions' : 'Show detected regions'}</button>
+            </> : 'Content layers ready. Opaque artwork covers the watermark naturally.'}
           </div>}
           <ZoomPreview zoom={zoom} onZoom={setZoom} comparison={!!(view === 'compare' && screen === 'result' && job?.preview_ready)}>
             {screen === 'result' && job?.preview_ready ? <>
               {view === 'compare' && <div className="result-page"><span className="page-label">ORIGINAL</span><img src={`/api/jobs/${job.id}/preview/original/${page}`} alt={`Original document page ${page + 1}`} /></div>}
               <div className="result-page"><span className="page-label">WATERMARKED</span><img src={`/api/jobs/${job.id}/preview/result/${page}`} alt={`Processed document page ${page + 1}`} /></div>
-            </> : <div className="editing-page"><PdfPage imageTextUrl={imageText.url} zoom={zoom} url={`/api/documents/${document.id}/original`} page={page} sourceType={document.source_type || 'pdf'} settings={processing && job ? job.settings : settings} currentPage={page + 1} onMove={!disabled && screen === 'customize' ? moveWatermark : undefined} /></div>}
+            </> : <div className="editing-page"><PdfPage imageTextUrl={imageText.url} backingColor={imageText.layout?.paper} regions={showRegions && screen === 'customize' ? imageText.layout?.regions : undefined} zoom={zoom} url={`/api/documents/${document.id}/original`} page={page} sourceType={document.source_type || 'pdf'} settings={processing && job ? job.settings : settings} currentPage={page + 1} onMove={!disabled && screen === 'customize' ? moveWatermark : undefined} /></div>}
           </ZoomPreview>
 
           <div className="preview-footer"><span>{finished && screen === 'result' && job?.preview_ready ? 'Preview generated from your actual result.' : 'Layout preview is approximate. Check the processed result before sharing.'}</span><div className="page-controls"><button aria-label="Previous page" disabled={page === 0} onClick={() => setPage(page - 1)}><ChevronLeft size={16} /></button><span>{page + 1} / {document?.page_count || 1}</span><button aria-label="Next page" disabled={page + 1 >= (document?.page_count || 1)} onClick={() => setPage(page + 1)}><ChevronRight size={16} /></button></div></div>

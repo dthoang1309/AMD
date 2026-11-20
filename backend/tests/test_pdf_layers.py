@@ -33,7 +33,7 @@ def test_native_layers_keep_whole_watermark_below_objects(rotation,opacity):
         assert len(after[0].get_images())==1  # Only the original PNG: watermark stays vector.
         if not opacity:
             assert before[0].get_pixmap().samples==after[0].get_pixmap().samples
-    preview=Image.open(BytesIO(prepare_pdf_layers(source,1)))
+    preview=Image.open(BytesIO(prepare_pdf_layers(source,1)[0]))
     assert preview.mode=='RGBA'
     assert preview.getpixel((0,0))[3]==0
 
@@ -55,7 +55,7 @@ def test_slide_background_with_clip_and_explicit_alpha(clip_width, alpha, expect
     if not expected:
         return
     source = buffer.getvalue()
-    preview = Image.open(BytesIO(prepare_pdf_layers(source, 1)))
+    preview = Image.open(BytesIO(prepare_pdf_layers(source, 1)[0]))
     assert preview.getpixel((100, 100))[3] == 0
     result = watermark_pdf_layers(source, WatermarkSettings(
         layer='under_content', text='VISIBLE', opacity=1, color='#ff0000'))
@@ -81,7 +81,7 @@ def test_scan_and_native_pages_use_distinct_layers(rotation):
         doc.new_page().insert_text((50, 50), 'Unselected')
         source = doc.tobytes()
         assert scan_foreground(doc[1]) is None
-    preview = Image.open(BytesIO(prepare_pdf_layers(source, 1)))
+    preview = Image.open(BytesIO(prepare_pdf_layers(source, 1)[0]))
     assert preview.getchannel('A').getextrema() == (0, 255)
     result = watermark_pdf_layers(source, WatermarkSettings(
         layer='under_content', text='DRAFT', opacity=1, color='#ff0000',

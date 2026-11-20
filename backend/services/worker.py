@@ -30,7 +30,8 @@ def apply_job_event(payload):
             database.execute("UPDATE jobs SET status='PROCESSING', updated_at=now() WHERE id=%s", (row["id"],))
         elif kind == "ProcessingCompleted" and status in ("QUEUED", "PROCESSING"):
             if row["operation"] in PREPARATION_OPERATIONS:
-                database.execute("UPDATE jobs SET status='COMPLETED', text_mask_key=%s, updated_at=now() WHERE id=%s", (data["text_mask_key"], row["id"]))
+                layout = Jsonb(data["layout"]) if data.get("layout") is not None else None
+                database.execute("UPDATE jobs SET status='COMPLETED', text_mask_key=%s, layout=%s, updated_at=now() WHERE id=%s", (data["text_mask_key"], layout, row["id"]))
                 return
             database.execute("UPDATE jobs SET status='GENERATING_PREVIEW', result_key=%s, updated_at=now() WHERE id=%s", (data["result_key"], row["id"]))
             enqueue(database, "preview", event("PreviewRequested", str(row["id"]), {

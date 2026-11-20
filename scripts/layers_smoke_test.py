@@ -34,6 +34,9 @@ def main():
             response=client.post('/api/documents',files={'file':(f'background.{extension}',data)});response.raise_for_status()
             doc=response.json()
             prep=submit(doc,'prepare_layers' if extension=='pdf' else 'prepare_image_layers',{'page':1} if extension=='pdf' else {})
+            # The navy box and the framed box each hold text, so both are panels.
+            assert prep['layout']['counts']['panel']==2 and prep['layout']['counts']['text']>=1,prep['layout']['counts']
+            assert all(0<=r['x0']<r['x1']<=1 and 0<=r['y0']<r['y1']<=1 for r in prep['layout']['regions'])
             mask_response=client.get(f"/api/jobs/{prep['id']}/text-mask");mask_response.raise_for_status()
             with Image.open(BytesIO(mask_response.content)) as mask:
                 assert mask.getpixel((int(mask.width*.5),int(mask.height*.48)))[3]==255

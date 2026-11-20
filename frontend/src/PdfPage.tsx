@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import * as pdfjs from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
-import type { Settings } from './api';
+import type { LayoutRegion, Settings } from './api';
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 
-export default function PdfPage({ url, page, settings, sourceType = 'pdf', imageTextUrl, zoom = 100, currentPage = page + 1, onMove }: { url: string; page: number; zoom?: number; imageTextUrl?: string; settings?: Settings; sourceType?: 'pdf' | 'png' | 'jpeg'; currentPage?: number; onMove?: (x: number, y: number) => void }) {
+export default function PdfPage({ url, page, settings, sourceType = 'pdf', imageTextUrl, backingColor, regions, zoom = 100, currentPage = page + 1, onMove }: { url: string; page: number; zoom?: number; imageTextUrl?: string; backingColor?: string; regions?: LayoutRegion[]; settings?: Settings; sourceType?: 'pdf' | 'png' | 'jpeg'; currentPage?: number; onMove?: (x: number, y: number) => void }) {
+  const backingFilter = `paper-backing-${useId().replace(/:/g, '')}`;
   const [renderZoom, setRenderZoom] = useState(zoom);
   useEffect(() => {
     // Resize immediately; redraw the PDF after the slider settles.
@@ -19,9 +20,21 @@ export default function PdfPage({ url, page, settings, sourceType = 'pdf', image
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [dimensions, setDimensions] = useState({ width: 595, height: 842 });
+  const sourceImage = useRef<HTMLImageElement>(null);
+  function imageLoaded(image: HTMLImageElement) {
+    const fit = image.naturalHeight >= image.naturalWidth ? Math.min(595 / image.naturalWidth, 842 / image.naturalHeight) : Math.min(842 / image.naturalWidth, 595 / image.naturalHeight);
+    setDimensions({ width: Math.max(50, image.naturalWidth * fit), height: Math.max(50, image.naturalHeight * fit) }); setLoading(false);
+  }
   useEffect(() => {
-
-    if (sourceType !== 'pdf') { setLoading(true); setError(''); return; }
+    // Images scale with CSS, so zooming must not reset their loaded state:
+    // the <img> keeps its src and would never fire onLoad again.
+    if (sourceType === 'pdf') return;
+    setError('');
+    const image = sourceImage.current;
+    if (image?.complete && image.naturalWidth) imageLoaded(image); else setLoading(true);
+  }, [url, sourceType]);
+  useEffect(() => {
+    if (sourceType !== 'pdf') return;
     let cancelled = false;
     let render: ReturnType<pdfjs.PDFPageProxy['render']> | undefined;
     const task = pdfjs.getDocument({ url, withCredentials: true });
@@ -67,11 +80,7 @@ export default function PdfPage({ url, page, settings, sourceType = 'pdf', image
   const left = settings?.position === 'custom' ? clampX(settings.position_x ?? 50) : settings?.position === 'left' ? (24 + boxWidth * scale / 2) / dimensions.width * 100 : settings?.position === 'right' ? 100 - (24 + boxWidth * scale / 2) / dimensions.width * 100 : 50;
   const selected = !settings || settings.page_scope === 'all' || (settings.page_scope === 'current' && !settings.pages.length) || settings.pages.includes(currentPage);
   return <div ref={sheet} className="pdf-sheet" style={{ aspectRatio: `${dimensions.width}/${dimensions.height}` }}>
-    {sourceType === 'pdf' ? <canvas ref={canvas} style={{ position: 'relative', zIndex: 2 }} aria-label={`Document page ${page + 1}`} /> : <img className="source-image" src={url} alt="Uploaded image" onLoad={event => {
-      const image = event.currentTarget;
-      const fit = image.naturalHeight >= image.naturalWidth ? Math.min(595 / image.naturalWidth, 842 / image.naturalHeight) : Math.min(842 / image.naturalWidth, 595 / image.naturalHeight);
-      setDimensions({ width: Math.max(50, image.naturalWidth * fit), height: Math.max(50, image.naturalHeight * fit) }); setLoading(false);
-    }} onError={() => { setError('Image preview could not load.'); setLoading(false); }} />}
+    {sourceType === 'pdf' ? <canvas ref={canvas} style={{ position: 'relative', zIndex: 2 }} aria-label={`Document page ${page + 1}`} /> : <img ref={sourceImage} className="source-image" src={url} alt="Uploaded image" onLoad={event => imageLoaded(event.currentTarget)} onError={() => { setError('Image preview could not load.'); setLoading(false); }} />}
     {/* The watermark waits for the prepared foreground so it is never shown above content. */}
     {settings && selected && !loading && !error && imageTextUrl && maskLoaded === imageTextUrl && <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: 3 }}><div className="watermark-overlay" style={{
       top: `${top}%`, left: `${left}%`, color: settings.color, opacity: settings.opacity, zIndex: 3,
@@ -80,10 +89,23 @@ export default function PdfPage({ url, page, settings, sourceType = 'pdf', image
       width: imageTemplate ? `${width * scale / dimensions.width * 100}cqw` : undefined,
       whiteSpace: imageTemplate ? 'normal' : undefined,
     }}>{imageTemplate ? <><img src={`/api/documents/${settings.image_document_id}/original`} alt="Watermark artwork" style={{ display: 'block', width: '100%', height: `${imageHeight * scale / dimensions.width * 100}cqw`, objectFit: 'contain' }} />{settings.kind === 'image_text' && <span style={{ display: 'block', fontFamily: 'Arial, sans-serif', fontWeight: 400, textAlign: 'center', whiteSpace: 'nowrap', paddingTop: `${8 * scale / dimensions.width * 100}cqw`, fontSize: `${captionSize * scale / dimensions.width * 100}cqw`, lineHeight: 1.374 }}>{settings.text}</span>}</> : settings.text}</div></div>}
+    {settings && imageTextUrl && backingColor && <>
+      {/* Matted foregrounds have soft edges. As in the export, plain paper goes
+          beneath the watermark under every foreground pixel, so the original
+          ink below a soft edge is not shown twice. */}
+      <svg width="0" height="0" aria-hidden="true" style={{ position: 'absolute' }}><filter id={backingFilter} colorInterpolationFilters="sRGB">
+        <feComponentTransfer in="SourceAlpha" result="covered"><feFuncA type="linear" slope="255" /></feComponentTransfer>
+        <feFlood floodColor={backingColor} /><feComposite operator="in" in2="covered" />
+      </filter></svg>
+      <img src={imageTextUrl} alt="" aria-hidden="true"
+        style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', zIndex: 2, pointerEvents: 'none', filter: `url(#${backingFilter})` }} />
+    </>}
     {settings && imageTextUrl && <img
       src={imageTextUrl} alt="" aria-hidden="true" onLoad={() => setMaskLoaded(imageTextUrl)}
       onError={() => setError('Content layer preview could not load. Reload before applying.')}
       style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', zIndex: 4, pointerEvents: 'none' }} />}
+    {regions && !loading && !error && <div className="layout-regions" aria-hidden="true">{regions.map((region, index) => <span key={index} className={`layout-region ${region.kind}`}
+      style={{ left: `${region.x0 * 100}%`, top: `${region.y0 * 100}%`, width: `${(region.x1 - region.x0) * 100}%`, height: `${(region.y1 - region.y0) * 100}%` }} />)}</div>}
     {settings && selected && onMove && !loading && !error && <button
       type="button" className="watermark-drag-handle" aria-label="Move watermark" title="Drag to move. Use arrow keys for fine adjustments."
       style={{ top: `${top}%`, left: `${left}%`, width: `${Math.max(3, boxWidth * scale / dimensions.width * 100)}%`, height: `${Math.max(3, boxHeight * scale / dimensions.height * 100)}%` }}

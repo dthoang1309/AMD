@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, type DocumentInfo } from './api';
+import { api, type DocumentInfo, type Layout } from './api';
 
-type Preparation = { documentId: string; url?: string; error?: string };
-type PreparationJob = { id: string; status: string; error?: string; text_mask_ready?: boolean };
+type Preparation = { documentId: string; url?: string; layout?: Layout | null; error?: string };
+type PreparationJob = { id: string; status: string; error?: string; text_mask_ready?: boolean; layout?: Layout | null };
 
 export default function useImageText(document: DocumentInfo | null, connected: boolean, page: number) {
   const [state, setState] = useState<Preparation | null>(null);
@@ -28,7 +28,7 @@ export default function useImageText(document: DocumentInfo | null, connected: b
         if (cancelled) return;
         if (job.status === 'FAILED') throw new Error(job.error || 'Layer preparation failed.');
         if (job.text_mask_ready) {
-          setState({ documentId: `${documentId}:${page}`, url: `/api/jobs/${id}/text-mask` });
+          setState({ documentId: `${documentId}:${page}`, url: `/api/jobs/${id}/text-mask`, layout: job.layout });
           return;
         }
         if (Date.now() - started > 120_000) throw new Error('Layer preparation is taking too long. Please retry.');
@@ -43,6 +43,6 @@ export default function useImageText(document: DocumentInfo | null, connected: b
     return () => { cancelled = true; clearTimeout(timer); };
   }, [document?.id, image, connected, attempt, page]);
   const current = state?.documentId === `${document?.id}:${page}` ? state : null;
-  return { url: current?.url, error: current?.error, pending: image && !current?.url && !current?.error,
+  return { url: current?.url, layout: current?.layout ?? null, error: current?.error, pending: image && !current?.url && !current?.error,
     retry: () => setAttempt(value => value + 1), required: image };
 }

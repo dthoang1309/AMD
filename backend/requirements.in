@@ -7,6 +7,8 @@ boto3
 itsdangerous
 PyMuPDF
 Pillow
+numpy
+opencv-python-headless
 pydantic
 httpx
 pytest

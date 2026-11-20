@@ -1,10 +1,12 @@
-"""Approximate foreground pixels for flat-background document images."""
-from collections import Counter
+"""Protected foreground layers for flat-background document images."""
 from io import BytesIO
-import pymupdf
-from PIL import Image, ImageChops, ImageFilter, ImageOps
 
-from common.pdf import UnsupportedDocument, inspect_image, source_to_pdf, add_watermark
+import numpy as np
+import pymupdf
+from PIL import Image, ImageOps
+
+from common.layout import analyze
+from common.pdf import inspect_image, source_to_pdf, add_watermark
 
 
 def normalized_image(source):
@@ -19,45 +21,51 @@ def png_bytes(image):
     return buffer.getvalue()
 
 
+def raster_layers(image):
+    """Split a document raster into (foreground, backing, layout).
+
+    The foreground holds protected content (text, tables, figures, panels):
+    interiors keep their original pixels, and anti-aliased edges are matted to
+    a soft alpha with the paper removed from their colour, so no pale halo
+    surrounds letters on top of the watermark. The backing is plain paper
+    under every protected pixel; it goes beneath the watermark so that a soft
+    edge is not darkened by the original ink lying underneath it.
+    """
+    layout = analyze(image)
+    foreground = Image.fromarray(np.dstack([layout.colour, layout.alpha]), 'RGBA')
+    backing = Image.fromarray(np.dstack([layout.backing, np.where(layout.alpha > 0, 255, 0).astype(np.uint8)]), 'RGBA')
+    return foreground, backing, layout
+
+
+def raster_foreground(image):
+    foreground, _, layout = raster_layers(image)
+    return foreground, layout
+
+
+def insert_layer(page, layer, overlay=True):
+    # Keep RGB values in transparent pixels. Importing an RGBA PNG directly can
+    # zero those colours, creating dark interpolation fringes in PDF viewers.
+    page.insert_image(page.rect, stream=png_bytes(layer.convert('RGB')),
+                      mask=png_bytes(layer.getchannel('A')), overlay=overlay)
+
+
+def analyze_image(source):
+    foreground, layout = raster_foreground(normalized_image(source))
+    return png_bytes(foreground), layout.as_dict()
+
+
 def foreground_image(source):
-    original=normalized_image(source)
-    image=Image.new('RGBA',original.size,'white')
-    image.alpha_composite(original)
-    sample=image.convert('RGB');sample.thumbnail((500,500))
-    w,h=sample.size
-    # Sample inside the page margin too: screenshots/scans often have a thin
-    # gray frame whose color is unrelated to the paper background.
-    edge=[]
-    for fraction in (0.02, 0.04, 0.06):
-        inset=max(1,round(min(w,h)*fraction))
-        left,right=min(inset,w-1),max(0,w-1-inset)
-        top,bottom=min(inset,h-1),max(0,h-1-inset)
-        edge += [sample.getpixel((x,y)) for x in range(left,right+1) for y in (top,bottom)]
-        edge += [sample.getpixel((x,y)) for y in range(top,bottom+1) for x in (left,right)]
-    if not edge:
-        edge=list(sample.getdata())
-    bucket,count=Counter(tuple(v//16 for v in p) for p in edge).most_common(1)[0]
-    if count < len(edge)*.5:
-        raise UnsupportedDocument('A plain image background could not be separated reliably. Use a document image with a uniform background.')
-    pixels=[p for p in edge if tuple(v//16 for v in p)==bucket]
-    color=tuple(round(sum(p[i] for p in pixels)/len(pixels)) for i in range(3))
-    difference=ImageChops.difference(image.convert('RGB'),Image.new('RGB',image.size,color))
-    r,g,b=difference.split()
-    # No connected-region removal and no rectangular text/figure cutouts.
-    alpha=ImageChops.lighter(ImageChops.lighter(r,g),b).point(lambda v:255 if v>12 else 0)
-    alpha=alpha.filter(ImageFilter.MaxFilter(3))
-    image.putalpha(alpha)
-    return png_bytes(image)
+    return analyze_image(source)[0]
 
 
-def watermark_image_layers(source,settings):
-    foreground=Image.open(BytesIO(foreground_image(source))).convert('RGBA')
-    result=add_watermark(source_to_pdf(source),settings.model_copy(update={'layer':'front'}))
+def watermark_image_layers(source, settings):
+    """Original image, paper backing, watermark, then the matted foreground."""
+    foreground, backing, _ = raster_layers(normalized_image(source))
+    with pymupdf.open(stream=source_to_pdf(source)) as document:
+        insert_layer(document[0], backing)
+        base = document.tobytes()
+    # add_watermark draws above the page content; the foreground goes on top.
+    result = add_watermark(base, settings)
     with pymupdf.open(stream=result) as document:
-        # Keep original RGB values even in transparent pixels. Importing an RGBA
-        # PNG directly can zero those colors, creating dark interpolation fringes
-        # around the binary foreground mask in PDF viewers.
-        document[0].insert_image(document[0].rect,
-            stream=png_bytes(foreground.convert('RGB')),
-            mask=png_bytes(foreground.getchannel('A')),overlay=True)
-        return document.tobytes(garbage=3,deflate=True)
+        insert_layer(document[0], foreground)
+        return document.tobytes(garbage=3, deflate=True)

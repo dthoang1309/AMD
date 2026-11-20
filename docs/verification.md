@@ -1,5 +1,76 @@
 # Verification Record
 
+## November 20, 2026: scanned line art (maps) protected stroke by stroke
+
+A black-and-white scanned map (714×850 JPEG) produced six overlapping figure rectangles, each protected whole, so the logo template appeared only in rectangular fragments. Inside those rectangles 71–84% of pixels were paper and only 7–10% mid-tones; the photograph in the test suite has 8% paper. Figures with at least 50% paper and at most 20% mid-tones are now line art. Their strokes, labels and stippling stay above the watermark pixel by pixel, and their paper areas let the watermark through; photographs are still protected as whole rectangles. Isolated scan dirt (small marks with no other content nearby) is no longer protected. The scanned map had 82 such marks, and every clean slide and document image had none.
+
+- The user's map exported through the stack with the logo template showed the logo as one continuous shape, with map lines and Japanese labels above it. Opaque foreground covers 3.1% of the page.
+- 124 backend unit tests passed, including a line-art drawing test (paper inside shapes shows the watermark, outlines and labels stay above, scan dirt goes under it, the heading's full stop is kept) and a test that photographs stay whole. `smoke_test.py`, `layers_smoke_test.py`, `watermark_scope_smoke_test.py` and `template_smoke_test.py` passed on the rebuilt stack.
+- Limits: single-pixel stippling is removed as compression noise, as before. Rotated pages (vertical text) are protected correctly, but their text is reported as many small line fragments.
+
+## November 20, 2026: clean letter edges on JPEG slides
+
+At 300% zoom, the user's ShopWave JPEG showed a dotted rim of pale JPEG specks around every word on top of the logo. Three things caused it. Matting considered pixels up to 2 px beyond the protected mask. An "ink" colour estimated from noise alone hit a nearest-colour fallback, which kept specks at 40–100% opacity. And un-mixing preserved each pixel's own colour noise. In addition, pale chroma blotches more than 24 levels from paper counted as content.
+
+The fix:
+- Matting now covers only pixels within 1 px of recognised ink.
+- The ink colour comes only from recognised ink pixels.
+- Coverage is solved from luminance, and letter edges take the clean ink colour.
+- Specks below 12% coverage, and "ink" within 40 levels of paper, become transparent.
+- Strongly saturated content keeps its own colours.
+- Content detection ignores pale, weakly saturated colour pixels beside dark text.
+
+Results:
+- The user's slide: foreground pixels away from the letters dropped from 2,979 to 7; luminance still matches the original (mean error 0.007).
+- Other images keep their luminance (p99.9 ≤ 1 level). The earlier logo-halo check is still 0 of 395 pale edge pixels.
+- 121 backend unit tests passed, including a new JPEG test that leaves noise beside letters under the watermark. The reconstruction test now checks luminance, because colour fringes are intentionally cleaned. `smoke_test.py`, `layers_smoke_test.py`, `watermark_scope_smoke_test.py` and `template_smoke_test.py` passed on the rebuilt stack. An export with the user's logo template was checked visually.
+- Limit: extreme colour fringes (whole RGB channels shifted by a pixel) combined with JPEG quality 60 or lower can still be classified as figures.
+
+## November 20, 2026: framed pictures and text-filled bands as whole panels
+
+A slide JPEG with a pasted diagram showed the logo cut into a stepped shape inside the picture. The picture has a white frame about 12 px wide, only 4–5 levels from the slide background, and a light diagonal-hatch background. The frame alone was under the panel area threshold, and closed rings were rejected, so only two overlapping fragments around the arrows were protected. The caption band was also split, because its text nearly fills the band's height. Panel detection now works one colour at a time. It bridges gaps only across non-paper pixels and adds non-paper pixels inside the convex outline. It accepts closed frames, and it grows an accepted panel outward across non-paper pixels by up to 8 detection pixels, which takes in a thin frame and stops at paper.
+
+- The user's slide: the picture (frame, hatch, people, arrows, cylinder) is one panel and 100% covered; the caption band is one panel; no figure fragments remain. An export with the user's logo template placed across the picture showed the picture and band above the logo with straight edges.
+- Earlier images keep their results (requirements page: 1 table and no panels; the other slides: same panel counts, with boxes a few pixels wider to cover anti-aliased edges, which matting keeps transparent over paper).
+- 120 backend unit tests passed, including a new PNG/JPEG test for a framed, hatched picture with content drawn to its frame and a band almost filled by text. `smoke_test.py`, `layers_smoke_test.py`, `watermark_scope_smoke_test.py` and `template_smoke_test.py` passed on the rebuilt stack.
+
+## November 20, 2026: layout work rebased onto the legacy-mode cleanup
+
+The local folder was moved onto GitHub `main` (`b7f46e2`, which removed the legacy removal, OCR, background-mask and front/behind modes), and today's layout analysis, colour panels, edge matting and image zoom fix were re-applied on top with a three-way merge. Code that referred to removed pieces was adapted: helpers come from `common.image_layers` instead of the deleted `common.image_text`, the job status no longer reports `candidates`, the processing subprocess returns the layout through GitHub's `prepare()` structure, and no code passes the removed `front` layer. Docs keep GitHub's structure and drop legacy references.
+
+- 118 backend unit tests passed (GitHub's 97 plus 21 layout tests).
+- The rebuilt stack passed `smoke_test.py`, `watermark_scope_smoke_test.py`, `layers_smoke_test.py`, `template_smoke_test.py`, `preview_failure_test.py` and `resilience_test.py`. The frontend type check and build ran inside the image build.
+- The user's slide again reported 4 text lines and 2 panels, with 0 watermark pixels inside either panel. Their logo template exported successfully.
+
+## November 20, 2026: matted letter edges (no paper halo)
+
+Zoomed previews of an image template under a slide showed a pale paper ring around every letter. The protected mask was binary and widened by one pixel, so anti-aliased edge pixels, which are part paper, were kept opaque on top of the watermark. On the user's slide with a large opaque logo, 211 of 395 edge pixels next to the heading over the logo showed paper. Layout analysis now mattes edges. It solves each edge pixel's coverage against the local paper colour, raising it where sub-pixel colour fringes need it, and stores the un-mixed colour `(C − (1 − a)·P)/a` with a soft alpha. Ink interiors (taken from the raw content pixels, so small gaps stay open), figure interiors and panel interiors stay opaque. Export inserts a paper backing beneath the watermark under every protected pixel. The browser preview draws the same backing with an SVG filter, using the new `layout.paper` colour.
+
+- Edge pixels showing paper over the logo on the user's slide: 211 of 395 before, 0 after. Without a watermark, the composite matches the original to at most 6 levels on that slide (mean 0.03), at most 5 on the Vietnamese requirements page, and at most 1 on the text JPEG.
+- 149 backend unit tests passed. New tests cover: no paper ring over a watermark for PNG and JPEG text with colour fringes; reconstruction of the original where no watermark lies; and an "i"-style 2-pixel gap staying transparent. The export test now expects two masked layers (backing and foreground) and checks that transparent pixels keep a paper colour.
+- A 16-megapixel page analyses in about 8.4 s, with a traced peak of 321 MB (64-row strips; detection copies are released first).
+- Integration: the layers, smoke, background, image-text and template smoke scripts passed on the rebuilt stack. The user's slide and logo template were exported through the stack and checked visually. In the browser preview at 300% zoom, letters sat directly on a 100%-opacity yellow watermark.
+- Limits: paper is assumed to be the local background of a soft edge. Text drawn over a photo or a non-panel coloured fill can be matted against the wrong colour and look slightly lighter at its edges.
+
+## November 20, 2026: colour panels stay above the watermark
+
+Slide images showed the watermark over light cards and caption bands, because their fills differ from the paper by only 4–14 colour levels, below the content threshold. Layout analysis now detects colour panels (uniform, nearly rectangular fills with a sharp edge, at least 1% of the page) and protects each panel with its text and images as one unit. Panel contents are reported as part of the panel. A detected "figure" that is just such a fill is reported as a panel. Thin solid stripes are no longer reported as text lines. Native PDF pages report filled rectangles that contain text or images as panels; their export path is unchanged, since the vector watermark already lies beneath those fills. The zoom preview for PNG/JPEG no longer stays at "Loading document..." and keeps the watermark overlay after zooming.
+
+- 144 backend unit tests passed, including six new tests: two panels (white card and rounded grey band) found in PNG and JPEG quality 70 slides with their contents grouped and fully masked; soft shading on a JPEG quality 50 page not reported as a panel; exported watermark absent inside both panels in PNG and JPEG; and native PDF filled panels reported.
+- `scripts/layers_smoke_test.py` (now expecting two panels), `scripts/smoke_test.py`, `scripts/background_smoke_test.py` and `scripts/image_text_smoke_test.py` passed against the rebuilt local stack.
+- The uploaded slide image (1599×888) through the stack: 4 text lines and 2 panels; a 100%-opacity green watermark left 21,003 pixels on the paper and 0 inside either panel. Earlier artifacts: the Vietnamese requirements page still reports 1 table and no panels; the dark slide box and the framed boxes in the background test image are now panels.
+- Limits: panels must be nearly rectangular and uniformly filled; gradient or textured cards are treated as figures or paper. A large card covering most of the page leaves the watermark visible only in the margins. A fill covering 90% or more of the page is treated as paper.
+
+## November 20, 2026: layout analysis before watermarking
+
+PNG/JPEG drafts and scanned PDF pages are now classified before watermarking. A detection copy is enhanced (quadratic paper-illumination flattening, unsharp masking, upscaling of small images); exported pixels still come from the original. Text and table rules/cell text are protected pixel by pixel, blank table cells keep the watermark beneath the grid, and whole figure rectangles stay above it. Scans with an invisible OCR text layer now use this raster path instead of hiding the watermark under the scan image. Native PDF export is unchanged; native pages report text lines, ruled tables and figures. Preparation jobs return a `layout` summary, shown in the editor with optional region outlines.
+
+- 138 backend unit tests passed, including ten new layout tests: text/table/figure classification for PNG, JPEG quality 55 and blurred JPEG; faint text on an unevenly lit scan; page frames not reported as tables or figures; exported red watermark absent inside figures, present on paper and in blank table cells, with glyph pixels unchanged; OCR-layer scans keeping their text layer while showing the watermark; and native PDF layout reporting with a page-sized background fill and no stdout output.
+- All nine integration scripts passed against the rebuilt local Compose stack, including the extended `scripts/layers_smoke_test.py` layout assertions and `scripts/resilience_test.py`.
+- Browser check: the sample PDF reported 18 text lines; an uploaded generated PNG reported 32 text lines, 1 framed table and 1 figure, with region outlines displayed. The processed result at 100% opacity had 0 red watermark pixels inside the figure and 563 in the table area (blank cells). Screenshots could not be captured because the browser pane was hidden; pixel counts were read from the processed preview.
+- Also checked on existing local artifacts: a Vietnamese requirements page (paragraphs and a ruled table) and a slide render (dark panel as figure).
+- Limits: classification is heuristic. Tables need visible rules; borderless tables are treated as text. Large headings, logos and diagrams can be reported as text or figures. A framed box is treated as a figure, so the watermark is hidden inside it. Native PDF pages whose background is a full-page image still hide the watermark beneath that image.
+
 ## November 20, 2026: removed legacy modes
 
 - Removed the `analyze`, `remove`, `prepare_image`, and `prepare_background` operations; the `front`, `behind`, `protect_text`, `protect_image`, and `protect_background` layers; the OCR and background-mask modules; and Tesseract from the worker image. The API now returns 422 for them.

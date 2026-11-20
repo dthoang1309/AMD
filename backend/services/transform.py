@@ -7,15 +7,15 @@ from pydantic import ValidationError
 
 from common import storage
 from common.contracts import WatermarkSettings
-from common.image_layers import foreground_image, watermark_image_layers
+from common.image_layers import analyze_image, watermark_image_layers
 from common.pdf import UnsupportedDocument, preview_pages
 from common.pdf_layers import prepare_pdf_layers, watermark_pdf_layers
 
 
 def prepare(operation, source, settings):
-    """Render a private transparent foreground for the editing preview."""
+    """Render a private transparent foreground and its detected layout."""
     if operation == "prepare_image_layers":
-        return foreground_image(source)
+        return analyze_image(source)
     if operation == "prepare_layers":
         return prepare_pdf_layers(source, settings["page"])
     raise UnsupportedDocument("Unsupported operation.")
@@ -40,8 +40,9 @@ def run(payload):
         operation = data.get("operation", "add")
         if operation != "add":
             key = f"{prefix}/foreground.png"
-            storage.put(key, prepare(operation, source, data["settings"]), "image/png")
-            return {"text_mask_key": key}
+            foreground, layout = prepare(operation, source, data["settings"])
+            storage.put(key, foreground, "image/png")
+            return {"text_mask_key": key, "layout": layout}
         key = f"{prefix}/result.pdf"
         storage.put(key, watermark(source, data), "application/pdf")
         return {"result_key": key}
@@ -55,12 +56,14 @@ def run(payload):
 
 
 if __name__ == "__main__":
+    # Stdout carries only the JSON result; send any library chatter to stderr.
+    output, sys.stdout = sys.stdout, sys.stderr
     try:
-        print(json.dumps(run(json.load(sys.stdin))))
+        print(json.dumps(run(json.load(sys.stdin))), file=output)
     except UnsupportedDocument as error:
-        print(json.dumps({"permanent_error": str(error)}))
+        print(json.dumps({"permanent_error": str(error)}), file=output)
         sys.exit(2)
     except ValidationError:
         # Retrying cannot fix settings that this release no longer accepts.
-        print(json.dumps({"permanent_error": "These watermark settings are no longer supported. Apply the watermark again."}))
+        print(json.dumps({"permanent_error": "These watermark settings are no longer supported. Apply the watermark again."}), file=output)
         sys.exit(2)

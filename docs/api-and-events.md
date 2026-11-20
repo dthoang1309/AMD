@@ -85,8 +85,8 @@ Worker logs include role, job ID, retry attempt, and error type. API health endp
 | Operation | Source | Settings | Result |
 | --- | --- | --- | --- |
 | `add` | PDF, PNG, JPEG | Watermark settings (below) | Processed PDF, then previews |
-| `prepare_layers` | PDF | `{ "page": 1 }`, one-based and validated against the document | Private foreground PNG for one page |
-| `prepare_image_layers` | PNG, JPEG | `{}` | Private foreground PNG |
+| `prepare_layers` | PDF | `{ "page": 1 }`, one-based and validated against the document | Private foreground PNG and detected layout for one page |
+| `prepare_image_layers` | PNG, JPEG | `{}` | Private foreground PNG and detected layout |
 
 Preparation jobs use the same outbox, queue, subprocess limits, receipts, ownership and expiry rules. They finish at COMPLETED without a result PDF or preview job. Status reports `text_mask_ready`; authenticated `GET /api/jobs/{id}/text-mask` serves the PNG, or 409 while unavailable. Despite the historical endpoint and column names, the editing preview composites this foreground above the whole watermark; it is not a clipping mask. Export recomputes layers on the server rather than trusting a client artifact.
 
@@ -97,8 +97,8 @@ Upload accepts PDF, PNG, and JPEG. Document metadata includes `source_type` (`pd
 ## Watermark settings
 
 - `layer`: `under_content` for PDFs (the default) or `under_image` for PNG/JPEG. The Job API rejects a layer that does not match the uploaded type.
-  - `under_content` keeps a native vector watermark below original text, paths and images, moving only a recognized leading solid page background below it. Full-page image-only scans use plain-background foreground separation instead. Unrecognized opaque backgrounds may cover the watermark.
-  - `under_image` approximates foreground pixels on a plain background and composites them above the whole watermark. It cannot recover exact layers from a flattened photo.
+  - `under_content` keeps a native vector watermark below original text, paths and images, moving only a recognized leading solid page background below it. Full-page image-only scans, including scans with an invisible OCR text layer, use the same raster layout analysis as `under_image` instead. Unrecognized opaque backgrounds may cover the watermark.
+  - `under_image` classifies text, framed tables, figures and colour panels on a plain background, composites them above the whole watermark with matted (soft) edges, and paints a paper backing beneath the watermark under them. It cannot recover exact layers from a flattened photo.
 - `page_scope` (`all`, `current`, `selected`) and `pages` (one-based numbers). All-page mode requires an empty list; current-page mode requires exactly one number; selected mode requires a nonempty unique list. The Job API validates document bounds and the worker validates again.
 - `position` (`center`, `top`, `bottom`, `left`, `right`, `custom`) with `position_x` and `position_y` as finite percentages from 0 through 100 (default 50). Custom coordinates describe the watermark center in visible page coordinates, after rotation normalization. Each selected page clamps the rotated box inside the 24pt margin. Settings without coordinates keep preset behavior.
 - `opacity` is 0–1. The queue carries the immutable settings snapshot; all placement remains in processing workers.
@@ -110,3 +110,19 @@ Upload accepts PDF, PNG, and JPEG. Document metadata includes `source_type` (`pd
 ## Removed operations and layers (November 20, 2026)
 
 The `analyze`, `remove`, `prepare_image`, and `prepare_background` operations and the `front`, `behind`, `protect_text`, `protect_image`, and `protect_background` layers were removed. Requests that use them return 422. Completed jobs created with them remain readable and downloadable until they expire, because status and download read the stored snapshot without revalidating it. A queued job with removed settings fails permanently instead of retrying. The worker image no longer installs Tesseract OCR.
+
+## Detected layout (November 20, 2026)
+
+Both preparation operations return a detected layout as well as the foreground PNG. `ProcessingCompleted.data.layout` is stored by the Job service in the nullable `jobs.layout` JSONB column and exposed as `layout` in `GET /api/jobs/{id}` (null for other operations and older jobs):
+
+```json
+{
+  "version": 1,
+  "counts": { "text": 4, "table": 0, "figure": 0, "panel": 2 },
+  "regions": [{ "kind": "panel", "x0": 0.316, "y0": 0.368, "x1": 0.689, "y1": 0.833 }]
+}
+```
+
+Raster pages (images and scans) also include `paper`, a `#rrggbb` colour: the foreground PNG has matted, semi-transparent edges, and clients draw this colour beneath the watermark under every non-transparent foreground pixel, as the export does with its per-pixel paper backing. Region kinds are `text`, `table`, `figure` and `panel`. A panel is a colour-filled card, callout or band; regions inside a panel are not listed separately. Jobs prepared before panel detection have no `panel` count.
+
+Coordinates are fractions of the unrotated page (the same frame as the foreground PNG). At most 400 regions are returned. Regions are informational: export recomputes the layout independently and never trusts browser-supplied regions. The processing subprocess writes only its JSON result to stdout; library output is redirected to stderr.

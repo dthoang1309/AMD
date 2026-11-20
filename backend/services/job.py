@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS received_events (id uuid PRIMARY KEY, received_at tim
 CREATE INDEX IF NOT EXISTS jobs_document ON jobs(document_id);
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS operation text NOT NULL DEFAULT 'add';
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS text_mask_key text;
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS layout jsonb;
 """
 
 
@@ -136,7 +137,7 @@ def get_job(identifier, owner):
 def status(identifier: UUID, response: Response, owner: str = Depends(session)):
     response.headers["Cache-Control"] = "no-store"
     row = get_job(identifier, owner)
-    result = {key: row[key] for key in ("id", "document_id", "filename", "page_count", "status", "error", "created_at", "expires_at", "settings", "operation")}
+    result = {key: row[key] for key in ("id", "document_id", "filename", "page_count", "status", "error", "created_at", "expires_at", "settings", "operation", "layout")}
     result["download_url"] = f"/api/jobs/{identifier}/download?token={download_token(str(identifier), owner)}" if row["result_key"] else None
     result["preview_ready"] = bool(row["previews"])
     result["text_mask_ready"] = bool(row["text_mask_key"])

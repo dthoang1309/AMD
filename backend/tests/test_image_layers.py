@@ -1,4 +1,5 @@
 from io import BytesIO
+import numpy as np
 import pytest
 import pymupdf
 from PIL import Image, ImageDraw, ImageFont
@@ -50,11 +51,19 @@ def test_export_keeps_rgb_under_transparent_mask_without_dark_fringe(format):
     expected = Image.open(BytesIO(source)).convert('RGB')
     output = watermark_image_layers(source, WatermarkSettings(layer='under_image', opacity=0))
     with pymupdf.open(stream=output) as doc:
-        protected = [(xref, mask) for xref, mask, *_ in doc[0].get_images() if mask]
-        assert len(protected) == 1
-        xref, mask = protected[0]
-        rgb = Image.open(BytesIO(doc.extract_image(xref)['image'])).convert('RGB')
-        alpha = Image.open(BytesIO(doc.extract_image(mask)['image'])).convert('L')
-        assert alpha.getpixel((10, 10)) == 0
-        assert rgb.getpixel((10, 10)) == (255, 255, 255)
-        assert rgb.tobytes() == expected.tobytes()
+        masked = [(xref, mask) for xref, mask, *_ in doc[0].get_images() if mask]
+        assert len(masked) == 2  # Paper backing below the watermark, matted foreground above.
+        for xref, mask in masked:
+            rgb = Image.open(BytesIO(doc.extract_image(xref)['image'])).convert('RGB')
+            alpha = Image.open(BytesIO(doc.extract_image(mask)['image'])).convert('L')
+            assert alpha.getpixel((10, 10)) == 0
+            # Transparent pixels keep a paper colour, never black, so resampling
+            # in a viewer cannot pull a dark fringe into the edge.
+            assert min(rgb.getpixel((10, 10))) >= 250
+        foreground_rgb = Image.open(BytesIO(doc.extract_image(masked[-1][0])['image'])).convert('RGB')
+        assert max(abs(a - b) for a, b in zip(foreground_rgb.getpixel((55, 45)), expected.getpixel((55, 45)))) <= 3
+        page = doc[0]
+        pix = page.get_pixmap(matrix=pymupdf.Matrix(120 / page.rect.width, 100 / page.rect.height))
+    rendered = np.asarray(Image.frombytes('RGB', (pix.width, pix.height), pix.samples).resize((120, 100))).astype(int)
+    difference = np.abs(rendered - np.asarray(expected).astype(int)).max(axis=2)
+    assert difference.mean() < 2 and np.percentile(difference, 99) < 40  # Invisible watermark: original look.

@@ -5,7 +5,11 @@ export type Settings = {
   layer: 'under_content' | 'under_image'; page_scope: 'all' | 'current' | 'selected'; pages: number[];
   schema_version: 1 | 2;
 };
-export type DocumentInfo = { id: string; filename: string; page_count: number; byte_size: number; expires_at: string; source_type?: 'pdf' | 'png' | 'jpeg' };
+export type LayoutRegion = { kind: 'text' | 'table' | 'figure' | 'panel'; x0: number; y0: number; x1: number; y1: number };
+// Jobs prepared before panel detection report no panel count.
+// `paper` is set for raster pages whose foreground has matted (soft) edges.
+export type Layout = { version: 1; counts: Partial<Record<LayoutRegion['kind'], number>>; regions: LayoutRegion[]; paper?: string };
+export type DocumentInfo ={ id: string; filename: string; page_count: number; byte_size: number; expires_at: string; source_type?: 'pdf' | 'png' | 'jpeg' };
 export type Job = {
   operation: 'add';
   id: string; document_id: string; filename: string; page_count: number; status: string;
