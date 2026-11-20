@@ -15,7 +15,6 @@ export default function PdfPage({ url, page, settings, sourceType = 'pdf', image
   const sheet = useRef<HTMLDivElement>(null);
   const drag = useRef<{ x: number; y: number } | null>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
-  const textCanvas = useRef<HTMLCanvasElement>(null);
   const [maskLoaded, setMaskLoaded] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -39,33 +38,7 @@ export default function PdfPage({ url, page, settings, sourceType = 'pdf', image
         canvas.current.height = scaled.height;
         const context = canvas.current.getContext('2d', { alpha: true });
         if (!context) throw new Error('Canvas is unavailable.');
-        render = current.render({ canvas: canvas.current, canvasContext: context, viewport: scaled, background: 'rgba(0,0,0,0)',
-          operationsFilter: settings?.layer === 'protect_text' ? (index, list) => ![
-            pdfjs.OPS.showText, pdfjs.OPS.showSpacedText, pdfjs.OPS.nextLineShowText,
-            pdfjs.OPS.nextLineSetSpacingShowText,
-          ].includes(list.fnArray[index]) : undefined,
-        });
-        await render.promise;
-        if (cancelled || !textCanvas.current) return;
-        textCanvas.current.width = scaled.width;
-        textCanvas.current.height = scaled.height;
-        const textContext = textCanvas.current.getContext('2d', { alpha: true });
-        if (!textContext) throw new Error('Canvas is unavailable.');
-        // Keep font, transform and clipping operations while omitting artwork paints.
-        const artwork = new Set([pdfjs.OPS.paintImageMaskXObject, pdfjs.OPS.paintImageMaskXObjectGroup,
-          pdfjs.OPS.paintImageXObject, pdfjs.OPS.paintInlineImageXObject,
-          pdfjs.OPS.paintInlineImageXObjectGroup, pdfjs.OPS.paintImageXObjectRepeat,
-          pdfjs.OPS.paintImageMaskXObjectRepeat, pdfjs.OPS.paintSolidColorImageMask,
-          pdfjs.OPS.shadingFill]);
-        render = current.render({ canvas: textCanvas.current, canvasContext: textContext,
-          viewport: scaled, background: 'rgba(0,0,0,0)', annotationMode: pdfjs.AnnotationMode.DISABLE,
-          operationsFilter: (index, list) => {
-            const op = list.fnArray[index];
-            if (artwork.has(op)) return false;
-            if (op === pdfjs.OPS.constructPath) return list.argsArray[index][0] === pdfjs.OPS.endPath;
-            return true;
-          },
-        });
+        render = current.render({ canvas: canvas.current, canvasContext: context, viewport: scaled, background: 'rgba(0,0,0,0)' });
         await render.promise;
         if (!cancelled) setLoading(false);
       } catch {
@@ -73,7 +46,7 @@ export default function PdfPage({ url, page, settings, sourceType = 'pdf', image
       }
     })();
     return () => { cancelled = true; render?.cancel(); void task.destroy(); };
-  }, [url, page, sourceType, renderZoom, settings?.layer === 'protect_text']);
+  }, [url, page, sourceType, renderZoom]);
   const angle = Math.abs((settings?.rotation || 0) * Math.PI / 180);
   const imageTemplate = !!settings?.kind && settings.kind !== 'text';
   const width = imageTemplate ? (settings?.image_width || 160) : (settings?.text.length || 1) * (settings?.font_size || 60) * .55;
@@ -99,19 +72,18 @@ export default function PdfPage({ url, page, settings, sourceType = 'pdf', image
       const fit = image.naturalHeight >= image.naturalWidth ? Math.min(595 / image.naturalWidth, 842 / image.naturalHeight) : Math.min(842 / image.naturalWidth, 595 / image.naturalHeight);
       setDimensions({ width: Math.max(50, image.naturalWidth * fit), height: Math.max(50, image.naturalHeight * fit) }); setLoading(false);
     }} onError={() => { setError('Image preview could not load.'); setLoading(false); }} />}
-    {settings && selected && !loading && !error && (!['protect_image', 'protect_background', 'under_content', 'under_image'].includes(settings.layer) || (imageTextUrl && maskLoaded === imageTextUrl)) && <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: settings.layer === 'behind' ? 1 : 3, maskImage: settings.layer === 'protect_background' && imageTextUrl ? `url("${imageTextUrl}")` : undefined, maskSize: '100% 100%', WebkitMaskImage: settings.layer === 'protect_background' && imageTextUrl ? `url("${imageTextUrl}")` : undefined, WebkitMaskSize: '100% 100%' }}><div className="watermark-overlay" style={{
-      top: `${top}%`, left: `${left}%`, color: settings.color, opacity: settings.opacity, zIndex: settings.layer === 'behind' ? 1 : 3,
+    {/* The watermark waits for the prepared foreground so it is never shown above content. */}
+    {settings && selected && !loading && !error && imageTextUrl && maskLoaded === imageTextUrl && <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: 3 }}><div className="watermark-overlay" style={{
+      top: `${top}%`, left: `${left}%`, color: settings.color, opacity: settings.opacity, zIndex: 3,
       fontSize: `${settings.font_size * scale / dimensions.width * 100}cqw`,
       transform: `translate(-50%, -50%) rotate(${-settings.rotation}deg)`,
       width: imageTemplate ? `${width * scale / dimensions.width * 100}cqw` : undefined,
       whiteSpace: imageTemplate ? 'normal' : undefined,
     }}>{imageTemplate ? <><img src={`/api/documents/${settings.image_document_id}/original`} alt="Watermark artwork" style={{ display: 'block', width: '100%', height: `${imageHeight * scale / dimensions.width * 100}cqw`, objectFit: 'contain' }} />{settings.kind === 'image_text' && <span style={{ display: 'block', fontFamily: 'Arial, sans-serif', fontWeight: 400, textAlign: 'center', whiteSpace: 'nowrap', paddingTop: `${8 * scale / dimensions.width * 100}cqw`, fontSize: `${captionSize * scale / dimensions.width * 100}cqw`, lineHeight: 1.374 }}>{settings.text}</span>}</> : settings.text}</div></div>}
-    {settings?.layer === 'protect_background' && imageTextUrl && <img src={imageTextUrl} alt="" aria-hidden="true" onLoad={() => setMaskLoaded(imageTextUrl)} onError={() => setError('Background preview could not load. Please reload.')} style={{ display: 'none' }} />}
-    {settings && ['protect_image', 'under_content', 'under_image'].includes(settings.layer) && imageTextUrl && <img
+    {settings && imageTextUrl && <img
       src={imageTextUrl} alt="" aria-hidden="true" onLoad={() => setMaskLoaded(imageTextUrl)}
-      onError={() => setError('Text protection preview could not load. Reload before applying.')}
+      onError={() => setError('Content layer preview could not load. Reload before applying.')}
       style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', zIndex: 4, pointerEvents: 'none' }} />}
-    {sourceType === 'pdf' && <canvas ref={textCanvas} aria-hidden="true" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', zIndex: 4, pointerEvents: 'none', visibility: settings?.layer === 'protect_text' && !loading && !error ? 'visible' : 'hidden' }} />}
     {settings && selected && onMove && !loading && !error && <button
       type="button" className="watermark-drag-handle" aria-label="Move watermark" title="Drag to move. Use arrow keys for fine adjustments."
       style={{ top: `${top}%`, left: `${left}%`, width: `${Math.max(3, boxWidth * scale / dimensions.width * 100)}%`, height: `${Math.max(3, boxHeight * scale / dimensions.height * 100)}%` }}

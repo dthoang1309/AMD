@@ -5,8 +5,7 @@ import pymupdf
 from PIL import Image
 
 from common.pdf import open_pdf, add_watermark, UnsupportedDocument
-from common.image_layers import foreground_image
-from common.image_text import png_bytes
+from common.image_layers import foreground_image, png_bytes
 
 
 def scan_foreground(page):

@@ -43,7 +43,7 @@ function App() {
   const input = useRef<HTMLInputElement>(null);
   const pendingRequest = useRef<{ signature: string; id: string } | null>(saved?.pendingRequest || null);
   const processing = !!job && ['QUEUED', 'PROCESSING', 'GENERATING_PREVIEW'].includes(job.status);
-  const finished = screen === 'result' && !!job && job.operation !== 'analyze' && ['COMPLETED', 'COMPLETED_WITH_PREVIEW_ERROR'].includes(job.status);
+  const finished = screen === 'result' && !!job && ['COMPLETED', 'COMPLETED_WITH_PREVIEW_ERROR'].includes(job.status);
   const disabled = busy || processing || !connected;
 
   useEffect(() => {
@@ -100,10 +100,10 @@ function App() {
 
   const opacityPercent = Math.round(settings.opacity * 100);
   const opacityLevel = opacityPercent <= 20
-    ? { tone: 'faint', label: 'Faint', description: 'Subtle watermark. Content stays easy to read.' }
+    ? { tone: 'faint', label: 'Faint' }
     : opacityPercent <= 60
-      ? { tone: 'visible', label: 'Visible', description: 'A clearer, more noticeable watermark.' }
-      : { tone: 'bold', label: 'Bold', description: 'Strong watermark. May obscure document content.' };
+      ? { tone: 'visible', label: 'Visible' }
+      : { tone: 'bold', label: 'Bold' };
 
   useEffect(() => {
     let cancelled = false;
@@ -272,7 +272,7 @@ function App() {
                 <input id="opacity" type="range" min={0} max={100} step={1} aria-valuetext={`${Math.round(settings.opacity * 100)} percent opacity`} aria-describedby="opacity-help" value={settings.opacity * 100} onChange={(event) => update('opacity', Number(event.target.value) / 100)} />
                 <div id="opacity-help" className={`opacity-feedback opacity-${opacityLevel.tone}`} role="status" aria-live="polite" aria-atomic="true">
                   <span className="opacity-level">{opacityLevel.label}</span>
-                  <p>{['under_content', 'under_image'].includes(settings.layer) ? 'Text and artwork are placed above the watermark.' : settings.layer === 'protect_background' ? 'Watermark is restricted to detected page background.' : settings.layer === 'protect_image' ? 'Detected image text stays above the watermark. Check for missed letters.' : settings.layer === 'protect_text' ? 'Native PDF text is placed above the watermark.' : settings.layer === 'behind' ? 'The image stays above the watermark. Opaque areas hide it.' : opacityLevel.description}</p>
+                  <p>Text and artwork are placed above the watermark.</p>
                 </div>
               </div>
               <label className="field-label" htmlFor="rotation">Rotation <span>{settings.rotation}°</span></label><input id="rotation" type="range" min={-90} max={90} value={settings.rotation} onChange={(event) => update('rotation', Number(event.target.value))} />

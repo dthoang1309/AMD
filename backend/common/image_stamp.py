@@ -53,4 +53,4 @@ def insert_image_stamp(page, settings):
             cx = max(24+bw/2, min(rect.width-24-bw/2, rect.width*settings.position_x/100))
             cy = max(24+bh/2, min(rect.height-24-bh/2, rect.height*settings.position_y/100))
         page.show_pdf_page(pymupdf.Rect(cx-bw/2,cy-bh/2,cx+bw/2,cy+bh/2), stamp, 0,
-                           rotate=settings.rotation, overlay=settings.layer != 'behind')
+                           rotate=settings.rotation)

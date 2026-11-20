@@ -1,5 +1,14 @@
 # Verification Record
 
+## November 20, 2026: removed legacy modes
+
+- Removed the `analyze`, `remove`, `prepare_image`, and `prepare_background` operations; the `front`, `behind`, `protect_text`, `protect_image`, and `protect_background` layers; the OCR and background-mask modules; and Tesseract from the worker image. The API now returns 422 for them.
+- 97 backend tests passed, including new contract tests that reject every removed operation and layer. Tests for the removed modules were deleted with them.
+- TypeScript check and Vite production build passed. Backend and frontend images were rebuilt and the local services recreated.
+- `smoke_test.py`, `watermark_scope_smoke_test.py` (now also checking the 422 responses), `layers_smoke_test.py`, and `template_smoke_test.py` passed against the local stack.
+- Browser check: sample upload showed the watermark under the prepared foreground; Apply watermark completed with the processed preview and Download PDF available; no console errors.
+- Not rerun: `resilience_test.py` and `preview_failure_test.py`, because queue delivery and preview failure handling were unchanged.
+
 ## November 13, 2026: background-only watermark placement
 
 This supersedes the text-only/OCR defaults. New PDF/PNG/JPEG drafts prepare a per-page allowed-background mask through `prepare_background` and submit `protect_background`. Perimeter color and connected flat background identify eligible regions; native PDF image/drawing bounds additionally protect figures. Original PDF content is not reordered or rasterized. Only the new watermark overlay is rasterized at a bounded resolution.

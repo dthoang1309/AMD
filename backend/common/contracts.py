@@ -20,7 +20,7 @@ class WatermarkSettings(BaseModel):
     position: Literal["center", "top", "bottom", "left", "right", "custom"] = "center"
     position_x: float = Field(default=50, ge=0, le=100, allow_inf_nan=False)
     position_y: float = Field(default=50, ge=0, le=100, allow_inf_nan=False)
-    layer: Literal["front", "behind", "protect_text", "protect_image", "protect_background", "under_content", "under_image"] = "front"
+    layer: Literal["under_content", "under_image"] = "under_content"
     page_scope: Literal["all", "current", "selected"] = "all"
     pages: list[int] = Field(default_factory=list, max_length=50)
     template_id: Literal["draft", "confidential", "sample", "copyright", "personalized", "custom"] = "draft"
@@ -30,8 +30,6 @@ class WatermarkSettings(BaseModel):
     def valid_pages(self):
         if self.kind != 'text' and not self.image_document_id:
             raise ValueError('Upload a logo or image for this template.')
-        if self.kind != 'text' and self.layer not in ('front', 'behind', 'under_content', 'under_image'):
-            raise ValueError('Image templates require a supported content layer.')
         if any(page < 1 or page > 50 for page in self.pages) or len(set(self.pages)) != len(self.pages):
             raise ValueError("Page numbers must be unique and between 1 and 50.")
         if self.page_scope == "all" and self.pages:
@@ -51,49 +49,43 @@ class WatermarkSettings(BaseModel):
         return value
 
 
-class RemovalSettings(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    candidate_ids: list[str] = Field(min_length=1, max_length=500)
-
-    @field_validator("candidate_ids")
-    @classmethod
-    def valid_ids(cls, values):
-        import re
-        if len(set(values)) != len(values) or any(not re.fullmatch(r"[a-f0-9]{64}", value) for value in values):
-            raise ValueError("Select distinct supported watermark candidates.")
-        return values
-
-
-class AnalysisSettings(BaseModel):
+class ImagePreparationSettings(BaseModel):
+    """A PNG/JPEG upload has a single page, so preparation needs no settings."""
     model_config = ConfigDict(extra="forbid")
 
 
-class BackgroundSettings(BaseModel):
+class PagePreparationSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
     page: int = Field(default=1, ge=1, le=50)
+
+
+OPERATION_SETTINGS = {
+    "add": WatermarkSettings,
+    "prepare_layers": PagePreparationSettings,
+    "prepare_image_layers": ImagePreparationSettings,
+}
+PREPARATION_OPERATIONS = ("prepare_layers", "prepare_image_layers")
 
 
 class JobRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     document_id: UUID
     request_id: UUID
-    operation: Literal["add", "analyze", "remove", "prepare_image", "prepare_background", "prepare_layers", "prepare_image_layers"] = "add"
-    settings: WatermarkSettings | RemovalSettings | AnalysisSettings | BackgroundSettings
+    operation: Literal["add", "prepare_layers", "prepare_image_layers"] = "add"
+    settings: WatermarkSettings | PagePreparationSettings | ImagePreparationSettings
 
     @model_validator(mode="before")
     @classmethod
     def parse_settings(cls, values):
         if isinstance(values, dict) and "settings" in values:
-            expected = {"add": WatermarkSettings, "remove": RemovalSettings, "analyze": AnalysisSettings, "prepare_image": AnalysisSettings, "prepare_background": BackgroundSettings, "prepare_layers": BackgroundSettings, "prepare_image_layers": AnalysisSettings}
-            kind = expected.get(values.get("operation", "add"))
+            kind = OPERATION_SETTINGS.get(values.get("operation", "add"))
             if kind:
                 values = {**values, "settings": kind.model_validate(values["settings"])}
         return values
 
     @model_validator(mode="after")
     def matching_settings(self):
-        expected = {"add": WatermarkSettings, "remove": RemovalSettings, "analyze": AnalysisSettings, "prepare_image": AnalysisSettings, "prepare_background": BackgroundSettings, "prepare_layers": BackgroundSettings, "prepare_image_layers": AnalysisSettings}
-        if not isinstance(self.settings, expected[self.operation]):
+        if not isinstance(self.settings, OPERATION_SETTINGS[self.operation]):
             raise ValueError("Settings do not match the selected operation.")
         return self
 

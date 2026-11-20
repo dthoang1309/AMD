@@ -9,7 +9,7 @@ from pathlib import Path
 from psycopg.types.json import Jsonb
 
 from common.broker import connection, flush_outbox, publish, topology
-from common.contracts import Event, event
+from common.contracts import PREPARATION_OPERATIONS, Event, event
 from common.db import connect, enqueue, initialize
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s level=%(levelname)s %(message)s')
@@ -29,11 +29,8 @@ def apply_job_event(payload):
         if kind == "ProcessingStarted" and status == "QUEUED":
             database.execute("UPDATE jobs SET status='PROCESSING', updated_at=now() WHERE id=%s", (row["id"],))
         elif kind == "ProcessingCompleted" and status in ("QUEUED", "PROCESSING"):
-            if row["operation"] in ("prepare_image", "prepare_background", "prepare_layers", "prepare_image_layers"):
+            if row["operation"] in PREPARATION_OPERATIONS:
                 database.execute("UPDATE jobs SET status='COMPLETED', text_mask_key=%s, updated_at=now() WHERE id=%s", (data["text_mask_key"], row["id"]))
-                return
-            if row["operation"] == "analyze":
-                database.execute("UPDATE jobs SET status='COMPLETED', candidates=%s, updated_at=now() WHERE id=%s", (Jsonb(data["candidates"]), row["id"]))
                 return
             database.execute("UPDATE jobs SET status='GENERATING_PREVIEW', result_key=%s, updated_at=now() WHERE id=%s", (data["result_key"], row["id"]))
             enqueue(database, "preview", event("PreviewRequested", str(row["id"]), {

@@ -35,23 +35,6 @@ def test_positions_fit_visible_page(position):
             if position == 'bottom': assert rect.y1 == pytest.approx(page.rect.height - 24, abs=1)
 
 
-def test_behind_content_is_under_existing_opaque_background():
-    with pymupdf.open() as source:
-        page = source.new_page()
-        page.draw_rect(page.rect, color=None, fill=(1, 1, 1))
-        page.insert_text((50, 70), 'Original text stays in front')
-        data = source.tobytes()
-        original_pixels = page.get_pixmap().samples
-    behind = add_watermark(data, WatermarkSettings(text='BACKGROUND', opacity=1, layer='behind'))
-    front = add_watermark(data, WatermarkSettings(text='BACKGROUND', opacity=1, layer='front'))
-    with pymupdf.open(stream=behind) as pdf:
-        assert pdf[0].get_pixmap().samples == original_pixels
-        assert 'BACKGROUND' in pdf[0].get_text()
-        assert pdf[0].get_bboxlog()[0][0] == 'fill-text'
-    with pymupdf.open(stream=front) as pdf:
-        assert pdf[0].get_pixmap().samples != original_pixels
-
-
 def test_zero_opacity_keeps_original_visuals():
     source = sample_pdf()
     result = add_watermark(source, WatermarkSettings(opacity=0))

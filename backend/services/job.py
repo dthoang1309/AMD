@@ -34,7 +34,6 @@ CREATE TABLE IF NOT EXISTS jobs (
 CREATE TABLE IF NOT EXISTS received_events (id uuid PRIMARY KEY, received_at timestamptz NOT NULL DEFAULT now());
 CREATE INDEX IF NOT EXISTS jobs_document ON jobs(document_id);
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS operation text NOT NULL DEFAULT 'add';
-ALTER TABLE jobs ADD COLUMN IF NOT EXISTS candidates jsonb;
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS text_mask_key text;
 """
 
@@ -78,14 +77,14 @@ def submit(body: JobRequest, owner: str = Depends(session)):
     document = response.json()
     if body.operation == "add" and any(number > document["page_count"] for number in body.settings.pages):
         raise HTTPException(422, "A selected page does not exist in this document.")
-    if body.operation not in ("add", "prepare_image", "prepare_background", "prepare_image_layers") and document.get("source_type", "pdf") != "pdf":
-        raise HTTPException(422, "Images support adding watermarks only.")
-    if (body.operation in ('prepare_image', 'prepare_image_layers') or (body.operation == 'add' and body.settings.layer in ('protect_image', 'under_image'))) and document.get('source_type', 'pdf') == 'pdf':
-        raise HTTPException(422, "Image text detection requires a PNG or JPEG upload.")
-    if body.operation in ('prepare_background', 'prepare_layers') and body.settings.page > document['page_count']:
-        raise HTTPException(422, "The selected preview page does not exist.")
-    if (body.operation == 'prepare_layers' or (body.operation == 'add' and body.settings.layer == 'under_content')) and document.get('source_type', 'pdf') != 'pdf':
+    is_pdf = document.get("source_type", "pdf") == "pdf"
+    image_layers = body.operation == "prepare_image_layers" or (body.operation == "add" and body.settings.layer == "under_image")
+    if image_layers and is_pdf:
+        raise HTTPException(422, "Image layering requires a PNG or JPEG upload.")
+    if not image_layers and not is_pdf:
         raise HTTPException(422, "Native layering requires a PDF.")
+    if body.operation == "prepare_layers" and body.settings.page > document["page_count"]:
+        raise HTTPException(422, "The selected preview page does not exist.")
     identifier = str(uuid4())
     settings = body.settings.model_dump()
     asset_key = None
@@ -137,7 +136,7 @@ def get_job(identifier, owner):
 def status(identifier: UUID, response: Response, owner: str = Depends(session)):
     response.headers["Cache-Control"] = "no-store"
     row = get_job(identifier, owner)
-    result = {key: row[key] for key in ("id", "document_id", "filename", "page_count", "status", "error", "created_at", "expires_at", "settings", "operation", "candidates")}
+    result = {key: row[key] for key in ("id", "document_id", "filename", "page_count", "status", "error", "created_at", "expires_at", "settings", "operation")}
     result["download_url"] = f"/api/jobs/{identifier}/download?token={download_token(str(identifier), owner)}" if row["result_key"] else None
     result["preview_ready"] = bool(row["previews"])
     result["text_mask_ready"] = bool(row["text_mask_key"])
@@ -151,7 +150,7 @@ def download(identifier: UUID, token: str, owner: str = Depends(session)):
     if not row["result_key"]:
         raise HTTPException(409, "Your document is still processing.")
     return Response(storage.get(row["result_key"]), media_type="application/pdf", headers={
-        "Content-Disposition": 'attachment; filename="cleardoc-' + ('cleaned' if row['operation'] == 'remove' else 'watermarked') + '.pdf"', "Cache-Control": "no-store",
+        "Content-Disposition": 'attachment; filename="cleardoc-watermarked.pdf"', "Cache-Control": "no-store",
     })
 
 
@@ -179,5 +178,5 @@ def activity(identifier: UUID):
 def text_mask(identifier: UUID, owner: str = Depends(session)):
     row = get_job(identifier, owner)
     if not row["text_mask_key"]:
-        raise HTTPException(409, "Image text detection is not ready.")
+        raise HTTPException(409, "Layer preparation is not ready.")
     return Response(storage.get(row["text_mask_key"]), media_type="image/png", headers={"Cache-Control": "private, no-store"})

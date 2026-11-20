@@ -42,8 +42,8 @@ def main():
             return result.content
 
         document = upload(source, 'three-pages.pdf')
-        protected = process(document, {'text': 'PROTECTED', 'layer': 'protect_text', 'opacity': 1, 'font_size': 100})
-        with pymupdf.open(stream=source) as original, pymupdf.open(stream=protected) as output:
+        layered = process(document, {'text': 'LAYERED', 'layer': 'under_content', 'opacity': 1, 'font_size': 100})
+        with pymupdf.open(stream=source) as original, pymupdf.open(stream=layered) as output:
             for before, after in zip(original, output):
                 before_pixels = before.get_pixmap().samples
                 after_pixels = after.get_pixmap().samples
@@ -51,7 +51,7 @@ def main():
                 assert ink and all(after_pixels[i:i+3] == bytes(3) for i in ink)
                 assert after.get_text().count('This content remains readable.') == 1
                 assert before.get_pixmap().samples != after.get_pixmap().samples
-        (artifacts / 'protected-text-result.pdf').write_bytes(protected)
+        (artifacts / 'layered-text-result.pdf').write_bytes(layered)
         custom = process(document, {'text': 'MOVE', 'font_size': 20, 'rotation': 0, 'position': 'custom', 'position_x': 30, 'position_y': 65})
         with pymupdf.open(stream=custom) as output:
             for page in output:
@@ -59,7 +59,7 @@ def main():
                 assert abs((mark.x0 + mark.x1) / 2 - page.rect.width * .3) < .1
                 assert abs((mark.y0 + mark.y1) / 2 - page.rect.height * .65) < .1
         (artifacts / 'custom-position-result.pdf').write_bytes(custom)
-        selected = process(document, {'text': 'SELECTED', 'position': 'left', 'rotation': 0, 'layer': 'behind', 'page_scope': 'selected', 'pages': [1, 3], 'schema_version': 2})
+        selected = process(document, {'text': 'SELECTED', 'position': 'left', 'rotation': 0, 'page_scope': 'selected', 'pages': [1, 3], 'schema_version': 2})
         with pymupdf.open(stream=source) as original, pymupdf.open(stream=selected) as output:
             assert ['SELECTED' in page.get_text() for page in output] == [True, False, True]
             assert output[1].get_pixmap().samples == original[1].get_pixmap().samples
@@ -69,18 +69,21 @@ def main():
             assert ['ONE PAGE' in page.get_text() for page in output] == [False, True, False]
         invalid = client.post('/api/jobs', json={'document_id': document['id'], 'request_id': str(uuid4()), 'operation': 'add', 'settings': {'page_scope': 'current', 'pages': [4]}})
         assert invalid.status_code == 422
+        for operation, settings in [('remove', {'candidate_ids': ['a' * 64]}), ('add', {'text': 'OLD', 'layer': 'behind'})]:
+            removed = client.post('/api/jobs', json={'document_id': document['id'], 'request_id': str(uuid4()), 'operation': operation, 'settings': settings})
+            assert removed.status_code == 422, removed.text
         for data, filename, kind in [(image, 'image.png', 'png'), (jpeg, 'image.jpg', 'jpeg')]:
             image_doc = upload(data, filename)
             assert image_doc['page_count'] == 1 and image_doc['source_type'] == kind
             assert client.get(f"/api/documents/{image_doc['id']}/original").headers['content-type'] == f'image/{kind}'
-            output = process(image_doc, {'text': 'IMAGE WATERMARK', 'opacity': .4, 'position': 'bottom'})
+            output = process(image_doc, {'text': 'IMAGE WATERMARK', 'layer': 'under_image', 'opacity': .4, 'position': 'bottom'})
             with pymupdf.open(stream=output) as pdf:
                 assert len(pdf) == 1 and 'IMAGE WATERMARK' in pdf[0].get_text()
             (artifacts / f'{kind}-watermarked.pdf').write_bytes(output)
         assert client.post('/api/documents', files={'file': ('fake.png', b'not an image')}).status_code == 422
         assert client.post('/api/documents', files={'file': ('mismatch.jpg', image)}).status_code == 422
         (artifacts / 'selected-pages-result.pdf').write_bytes(selected)
-    print('PASS: PNG/JPEG -> PDF, selected/current pages, behind layer, original preservation, validation, idempotency, previews, and downloads.')
+    print('PASS: PNG/JPEG -> PDF, selected/current pages, content layering, original preservation, validation, idempotency, previews, and downloads.')
 
 
 if __name__ == '__main__':

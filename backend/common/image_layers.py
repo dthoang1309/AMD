@@ -2,10 +2,21 @@
 from collections import Counter
 from io import BytesIO
 import pymupdf
-from PIL import Image, ImageChops, ImageFilter
+from PIL import Image, ImageChops, ImageFilter, ImageOps
 
-from common.image_text import normalized_image, png_bytes
-from common.pdf import UnsupportedDocument, source_to_pdf, add_watermark
+from common.pdf import UnsupportedDocument, inspect_image, source_to_pdf, add_watermark
+
+
+def normalized_image(source):
+    inspect_image(source)
+    with Image.open(BytesIO(source)) as image:
+        return ImageOps.exif_transpose(image).convert('RGBA')
+
+
+def png_bytes(image):
+    buffer = BytesIO()
+    image.save(buffer, format='PNG')
+    return buffer.getvalue()
 
 
 def foreground_image(source):

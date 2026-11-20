@@ -12,12 +12,12 @@ The user revised the project direction: upload an image or PDF, add a customizab
 - Keep watermark artwork whole. PDF drafts use under_content: place native vector watermark beneath text, colored frames and embedded images; lift only a safely recognized leading solid page-background rectangle (including full-page rectangular clipping and explicit opaque alpha) below it. Do not use empty-background masks or rasterize original PDF content. Unrecognized opaque backgrounds can hide the watermark; disclose that limit.
 - Standalone PNG/JPEG drafts use under_image: approximate foreground pixel separation on plain backgrounds, then composite detected original text/artwork above the whole watermark. Do not claim exact reconstruction of flattened image layers or universal photo support. No rectangular text bands or connected-empty-background clipping.
 - Full-page image-only PDF scans use approximate foreground separation on plain backgrounds, preserving the original scan beneath a vector watermark and protected foreground pixels above it. Native PDF pages retain their vector processing path; unselected pages stay unchanged. Unsupported scan backgrounds must report a clear error.
-- Do not expose Layer order. Prepare private foreground previews asynchronously; preserve legacy API modes, immutable completed snapshots, and originals.
+- Do not expose Layer order. Prepare private foreground previews asynchronously; preserve immutable completed snapshots and originals.
 - Support all pages, the current preview page, or a set of pages chosen with checkboxes. Unselected PDF pages must retain their content, appearance, and rotation.
 - Show an approximate editing preview and actual processed previews, with comparison and a download action.
 - Provide preview-only zoom (50–300%), Fit, and internal scrolling for editing, results, and comparison. Zoom must not change exported watermark settings or normalized drag coordinates.
 - Restore the current workspace on reload while its session and files remain valid.
-- Do not show watermark removal, replacement or DOCX in the current workflow. Existing legacy removal backend code may remain for compatibility; it is not the current product goal.
+- Watermark removal, replacement and DOCX are out of scope. The API accepts only the `under_content` (PDF) and `under_image` (PNG/JPEG) layers; the earlier removal, OCR text-protection, background-mask and front/behind modes were removed on November 20, 2026.
 
 ## 2. English-Only Project Language
 
@@ -51,7 +51,7 @@ Display real queued, processing, preview generation, completion, failure, and ex
 - Frontend: React, TypeScript, Vite, CSS, PDF.js.
 - APIs: Python and FastAPI. Workers: independently deployed Python processes.
 - Gateway: Nginx. Queue: RabbitMQ. Metadata: PostgreSQL. Object storage: S3-compatible RustFS locally.
-- Processing: PyMuPDF, Pillow for image validation, EXIF orientation and glyph masks, and local Tesseract OCR (English/Vietnamese) for image text detection.
+- Processing: PyMuPDF and pikepdf for PDF processing; Pillow for image validation, EXIF orientation and foreground separation.
 - Local runtime: Docker Compose. Intended future hosting: Vercel frontend and Railway backend. Do not deploy publicly unless requested.
 
 Four business services:
@@ -83,6 +83,6 @@ Use session-scoped ownership checks on every private document, job, preview, and
 
 ## 8. Verification and Completion
 
-Verify actual end-to-end image/PDF upload, queued processing, comparison and download. Test five positions, front/behind layer behavior, opacity extremes, all/current/selected pages, page rotations, long text fitting, image conversion and orientation, invalid uploads and selections, original preservation, ownership, expiration, idempotency, worker recovery, and preview failure. Explain supported text/font limits and background occlusion honestly.
+Verify actual end-to-end image/PDF upload, queued processing, comparison and download. Test preset and custom positions, content layering for native PDFs, scans and images, opacity extremes, all/current/selected pages, page rotations, long text fitting, image conversion and orientation, invalid uploads and selections, original preservation, ownership, expiration, idempotency, worker recovery, and preview failure. Explain supported text/font limits and background occlusion honestly.
 
 Keep README, API documentation and verification evidence consistent with actual behavior. Use self-created test documents. Resilience tests may restart only this project's local workers, never production. Do not declare the revised scope complete until its implemented behavior has been verified.

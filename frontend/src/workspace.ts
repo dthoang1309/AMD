@@ -19,7 +19,8 @@ export function readWorkspace(): Workspace | null {
         !Number.isInteger(saved.page) || saved.page < 0 || saved.page >= saved.document.page_count ||
         !['result', 'compare'].includes(saved.view)) return null;
     saved.version = 2;
-    saved.settings = { layer: 'front', page_scope: 'all', pages: [], ...saved.settings };
+    const image = saved.document.source_type === 'png' || saved.document.source_type === 'jpeg';
+    saved.settings = { page_scope: 'all', pages: [], ...saved.settings, layer: image ? 'under_image' : 'under_content' };
     if (saved.job && saved.job.operation !== 'add') { saved.job = null; saved.pendingRequest = null; }
     return saved;
   } catch { return null; }

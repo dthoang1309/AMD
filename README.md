@@ -10,11 +10,11 @@ Upload PDF/PNG/JPEG, customize watermark text, and export PDF. Layer order is au
 
 **PDF:** native content remains above the watermark, including text, colored boxes and embedded PNG/JPEG images. A safely recognized leading solid rectangular page background is moved below the watermark. The parser handles page transforms and a near-full-page rectangle (at least 94% crop coverage); patterns, clipping/transparency state and nested-form backgrounds are not guessed. Unrecognized opaque backgrounds may still hide the watermark. Opaque figures hide the portion underneath; this is expected layer occlusion. Watermark text remains selectable/vector, original fonts and links are retained, and unselected pages remain unchanged. This is PDF paint order, not separately editable Photoshop layers.
 
-**Standalone PNG/JPEG:** a local approximation separates original foreground pixels from a dominant plain edge-background color. The original image remains below the whole vector watermark; detected foreground pixels (text and colored artwork) are composited back above it. It does not erase rectangular word bands or restrict watermark visibility to border-connected empty regions. A one-pixel margin protects antialiased edges. Images with complex edge backgrounds fail explicitly. Background-colored details, white interiors of figures, gradients, low contrast, photographs and transparency can be ambiguous; inspect the preview and output. This cannot reconstruct true layers from every flattened image and does not make image text selectable. No OCR is required by the current default; legacy OCR APIs remain compatible.
+**Standalone PNG/JPEG:** a local approximation separates original foreground pixels from a dominant plain edge-background color. The original image remains below the whole vector watermark; detected foreground pixels (text and colored artwork) are composited back above it. It does not erase rectangular word bands or restrict watermark visibility to border-connected empty regions. A one-pixel margin protects antialiased edges. Images with complex edge backgrounds fail explicitly. Background-colored details, white interiors of figures, gradients, low contrast, photographs and transparency can be ambiguous; inspect the preview and output. This cannot reconstruct true layers from every flattened image and does not make image text selectable.
 
 A queued per-page preparation supplies a private transparent foreground preview; Apply waits until it is ready. Preview is approximate (rasterized foreground up to 2,000 pixels on its longest side for PDFs); export uses native PDF objects for PDF inputs. Switching pages or reloading may prepare again. Originals remain unchanged and all artifacts expire with the document. New exports must be generated to replace older masked results.
 
-Limits: 20 MB per upload, 50 PDF pages, 16 megapixels / 12,000 pixels per side for images. Images are EXIF-normalized. Watermark input uses printable ASCII with Helvetica. Damaged/password-protected PDFs and animated images are rejected. Legacy modes and completed job snapshots remain API-compatible.
+Limits: 20 MB per upload, 50 PDF pages, 16 megapixels / 12,000 pixels per side for images. Images are EXIF-normalized. Watermark input uses printable ASCII with Helvetica. Damaged/password-protected PDFs and animated images are rejected. Completed job snapshots remain readable until they expire.
 
 ## Start locally
 
@@ -108,16 +108,11 @@ $env:PYTHONPATH = 'backend'
 .\.venv\Scripts\python.exe -m pytest backend/tests -q
 .\.venv\Scripts\python.exe scripts/smoke_test.py
 .\.venv\Scripts\python.exe scripts/watermark_scope_smoke_test.py
-.\.venv\Scripts\python.exe scripts/image_text_smoke_test.py
-.\.venv\Scripts\python.exe scripts/background_smoke_test.py
 .\.venv\Scripts\python.exe scripts/layers_smoke_test.py
 .\.venv\Scripts\python.exe scripts/template_smoke_test.py
-.\.venv\Scripts\python.exe scripts/removal_smoke_test.py
 .\.venv\Scripts\python.exe scripts/resilience_test.py
 .\.venv\Scripts\python.exe scripts/preview_failure_test.py
 ```
-
-The image-text smoke test uses Windows Arial to generate bilingual fixtures and requires the updated OCR-enabled Compose stack. The unit tests mock OCR calls; actual detection is verified by the integration smoke test.
 
 The smoke test requires the running Compose stack. It verifies actual processing, previews, validation, duplicate submissions, text preservation, private access, and signed downloads. Generated test artifacts are saved under ignored `artifacts/`.
 
@@ -135,18 +130,17 @@ PyMuPDF is offered under AGPL/commercial terms. Review its current license and d
 
 ## Roadmap
 
-1. Complete and verify the first PDF addition workflow.
+1. Complete and verify the image/PDF watermarking workflow.
 2. Add longer-lived template libraries and stronger layout checks.
-3. Implement supported DOCX operations and isolated conversion previews.
-4. Expand only within the revised image/PDF watermarking scope agreed with the user.
-5. Add versioned migrations, broader observability, dead-letter replay tooling, and deployment configuration.
+3. Expand only within the revised image/PDF watermarking scope agreed with the user.
+4. Add versioned migrations, broader observability, dead-letter replay tooling, and deployment configuration.
 
 All code, comments, user-facing content, and documentation must remain in English.
 
 
 ## Workspace recovery
 
-The current tab saves document references, selected action, watermark settings, removal selections, preview page, comparison mode, and job ID in sessionStorage. Reload restores the workspace and verifies document ownership and expiration through `GET /api/documents/{id}` before enabling editing. Saved jobs are refreshed from the API; active jobs resume polling. Unavailable files reset to upload with an explanation; temporary connection failures retain saved state for retry. File bytes, session credentials, and signed download URLs are not stored in sessionStorage. Closing a tab may clear this state; it is not an account-based document history.
+The current tab saves the document reference, watermark settings, preview page, comparison mode, latest job, and pending request ID in sessionStorage. Reload restores the workspace and verifies document ownership and expiration through `GET /api/documents/{id}` before enabling editing. Saved jobs are refreshed from the API; active jobs resume polling. Unavailable files reset to upload with an explanation; temporary connection failures retain saved state for retry. File bytes, session credentials, and signed download URLs are not stored in sessionStorage. Closing a tab may clear this state; it is not an account-based document history.
 
 Image background estimation samples inside page margins to tolerate thin scan/screenshot borders. Complex or nonuniform backgrounds remain approximate.
 
