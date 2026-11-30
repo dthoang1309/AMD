@@ -1,5 +1,14 @@
 # Verification Record
 
+## November 30, 2026: GitHub Actions continuous integration
+
+Added `.github/workflows/ci.yml` with four jobs: backend unit tests, the frontend type check and build, Docker Compose integration tests, and image publishing to GitHub Container Registry. Publishing runs only after a push to `main` passes the other jobs. Writing the integration job's secret step exposed a bug in `scripts/setup.ps1`: its pattern `^([A-Z_]+)=replace-me$` skipped names containing digits, so `S3_PASSWORD` kept the placeholder value `replace-me` in generated `.env` files. Both the script and the workflow now match `[A-Z0-9_]+`, and the workflow fails if any placeholder survives. Existing `.env` files are preserved by the script and must be corrected by hand.
+
+- The workflow validates against the GitHub Actions workflow schema (`check-jsonschema --builtin-schema vendor.github-workflows`).
+- The secret-generation step, run in bash on a copy of `.env.example`, produced all 9 secrets and left no placeholders. The fixed PowerShell pattern matches the same 9 names.
+- The backend unit tests the first job runs passed locally on the same commit: 124 passed.
+- Not yet verified: no GitHub-hosted run has happened, so the frontend build, the Compose integration job and the GHCR push await the first push. Automatic deployment is not configured.
+
 ## November 20, 2026: scanned line art (maps) protected stroke by stroke
 
 A black-and-white scanned map (714×850 JPEG) produced six overlapping figure rectangles, each protected whole, so the logo template appeared only in rectangular fragments. Inside those rectangles 71–84% of pixels were paper and only 7–10% mid-tones; the photograph in the test suite has 8% paper. Figures with at least 50% paper and at most 20% mid-tones are now line art. Their strokes, labels and stippling stay above the watermark pixel by pixel, and their paper areas let the watermark through; photographs are still protected as whole rectangles. Isolated scan dirt (small marks with no other content nearby) is no longer protected. The scanned map had 82 such marks, and every clean slide and document image had none.

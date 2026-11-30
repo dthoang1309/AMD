@@ -7,7 +7,8 @@ if (Test-Path -LiteralPath $environmentPath) {
 }
 $template = Get-Content -LiteralPath (Join-Path $projectRoot '.env.example') -Raw
 $lines = foreach ($line in ($template -split "`r?`n")) {
-    if ($line -match '^([A-Z_]+)=replace-me$') {
+    # Names may contain digits (S3_PASSWORD), so match them too.
+    if ($line -match '^([A-Z0-9_]+)=replace-me$') {
         $secret = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)).ToLowerInvariant()
         "$($Matches[1])=$secret"
     } else {

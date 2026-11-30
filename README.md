@@ -127,6 +127,19 @@ Resilience tests are local-only: they restart this project's workers and alter o
 
 For frontend development, run `npm ci` followed by `npm run dev` inside `frontend/`. The Vite server proxies API calls to the local gateway. If using the Vite origin, set `PUBLIC_ORIGIN=http://localhost:5173` in `.env` and recreate API containers; restore it to port 8080 for the standard Compose UI.
 
+## Continuous integration
+
+GitHub Actions runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml) on every push to `main`, every pull request, and on manual dispatch:
+
+| Job | What it proves |
+| --- | --- |
+| Backend unit tests | `pytest backend/tests` passes on Python 3.13; the JUnit report is kept as a run artifact. |
+| Frontend type check and build | `npm ci` and `npm run build` (TypeScript check plus Vite production build) succeed on Node.js 24. |
+| Docker Compose integration tests | The whole stack builds and starts with throwaway secrets generated on the runner (the same rule as `scripts/setup.ps1`), then the smoke, watermark scope, content layering and template scripts run against the real gateway. Service logs are printed if a step fails, and the stack and its volumes are removed afterwards. |
+| Publish images to GHCR | Only after a push to `main` passes every job: builds the backend and frontend images and pushes them to `ghcr.io/<owner>/cleardoc-backend` and `ghcr.io/<owner>/cleardoc-frontend`, tagged with the commit SHA and `latest`. It uses the built-in `GITHUB_TOKEN`; no repository secrets are needed. |
+
+The resilience and preview-failure scripts restart workers deliberately and stay local-only. Automatic deployment is not configured yet; see the next section.
+
 ## Deployment direction
 
 The agreed target is Vercel for the frontend and Railway for backend services, workers, and infrastructure. Nothing is deployed publicly yet. The current UI assumes a same-origin `/api` path. Before splitting hosts, configure a same-origin proxy or explicitly implement cross-origin authentication, API URLs, and CORS. Map Compose services individually to Railway, provision persistent storage, and use a managed S3 bucket where appropriate.
