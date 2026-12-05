@@ -1,9 +1,13 @@
+export type Position = 'top_left' | 'top' | 'top_right' | 'left' | 'center' | 'right' | 'bottom_left' | 'bottom' | 'bottom_right' | 'custom';
+// A small line such as "Do not copy" at the top or bottom margin of each page.
+export type Note = { text: string; position: 'top' | 'bottom'; align: 'left' | 'center' | 'right'; font_size: number; color: string; opacity: number };
 export type Settings = {
   kind?: 'text' | 'image' | 'image_text'; image_document_id?: string | null; image_width?: number; image_aspect_ratio?: number;
   text: string; color: string; opacity: number; font_size: number; rotation: number;
-  position: 'center' | 'top' | 'bottom' | 'left' | 'right' | 'custom'; position_x?: number; position_y?: number; template_id: 'draft' | 'confidential' | 'sample' | 'copyright' | 'personalized' | 'custom';
+  position: Position; position_x?: number; position_y?: number; template_id: 'draft' | 'confidential' | 'sample' | 'copyright' | 'personalized' | 'custom';
   layer: 'under_content' | 'under_image'; page_scope: 'all' | 'current' | 'selected'; pages: number[];
-  schema_version: 1 | 2;
+  note?: Note | null;
+  schema_version: 1 | 2 | 3;
 };
 export type LayoutRegion = { kind: 'text' | 'table' | 'figure' | 'panel'; x0: number; y0: number; x1: number; y1: number };
 // Jobs prepared before panel detection report no panel count.

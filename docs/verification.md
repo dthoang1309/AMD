@@ -1,5 +1,146 @@
 # Verification Record
 
+## December 5, 2026: Note line on top, docked preview, page copy review
+
+**Changes**
+- **Note line:** now printed last, above all page content, in Noto Sans Italic. `add_notes` runs after both layered exporters. The editing preview draws the note above the protected foreground, in italics.
+- **Preview panel (desktop):** stays docked while the controls scroll and fills the window height. At 100% (Fit) the page width is limited by the panel height as well as its width, so the whole page is visible. Phones keep the stacked layout. A later rule in `landing.css` had reset the panel to `position: relative`; the docked rule now overrides it.
+- **Page copy** was reviewed and updated:
+  - hero and studio intro;
+  - step 2;
+  - feature cards;
+  - the FAQ on layering, which now covers images of any format, stamps, dotted lines and the note on top;
+  - the FAQ on preview accuracy;
+  - the meta description.
+
+**Verification**
+- Two new backend tests print a white note over a solid black footer band, in a native PDF and in an uploaded image, check that the note glyphs are visible, and check that the note uses an italic font. The full backend suite passed: 197 tests.
+- 3 new Vitest tests cover `fittedPageWidth` (25 in total). TypeScript and the build passed. All four smoke tests passed.
+- Browser at 1600 × 900:
+  - the panel stayed at 16 px from the top while the page scrolled;
+  - the page (372 × 496 px) fitted in the 545 px preview area;
+  - the note was italic with z-index 6.
+- Browser at 375 × 812: the panel followed the controls with no horizontal overflow.
+
+## December 5, 2026: Any common image format as input
+
+**Changes**
+- Upload accepts PDF plus PNG, JPEG, WebP, AVIF, HEIC/HEIF, GIF, BMP and TIFF (ADR 013).
+- Other formats are converted on upload to PNG or JPEG, and a multi-page TIFF to a PDF of scanned pages.
+- Oversized images are scaled down to 16 megapixels instead of refused.
+- The watermark image picker accepts the same formats. The browser converts what it can decode; HEIC and TIFF are converted by the server.
+- `pillow-heif` 1.8.1 was added. Version 1.9.0 requires Pillow 13, while the project pins Pillow 12.3.
+
+**Verification**
+- 17 new backend tests (`test_image_formats.py`) cover:
+  - each format converted with its pixels and size intact;
+  - PNG/JPEG stored unchanged;
+  - transparency kept;
+  - a 3-page TIFF becoming a 3-page scanned PDF that is watermarked;
+  - 24-megapixel photos scaled down;
+  - 16-bit and CMYK TIFFs;
+  - EXIF orientation;
+  - unreadable and animated files refused;
+  - a WebP document watermarked like a PNG.
+- The full backend suite passed: 195 tests.
+- 3 new Vitest tests cover the accepted extensions (22 in total). TypeScript and the build passed.
+- `smoke_test.py` now uploads a WebP page, a HEIC photo and a 3-page TIFF through the real API, checks the stored type and page count, watermarks each one and checks every page. It also checks that an SVG returns 415.
+- `watermark_scope_smoke_test.py` now expects a PNG named `.jpg` to be stored as PNG instead of refused.
+- All four smoke tests passed.
+- In the browser, a WebP page uploaded through the main picker was analyzed and shown as "WEBP → PDF".
+
+## December 2, 2026: Simpler watermark editor, position grid, note line and Vietnamese text
+
+**Changes**
+- **Editor:** the template cards and the "Add template" form are replaced by sections: Watermark (Text or Image toggle, text suggestions, in-place image upload, optional caption), Position (nine-spot grid plus dragging), Style (color swatches, size, opacity, rotation presets), Note line, Pages, and Your templates ("Save as template" saves the current setup).
+- **Placement:** four corner presets were added. Presets and dragged positions share one placement rule on the server (`placement.py`) and in the preview (`watermark.ts`): the rotated watermark always stays inside the 24 pt margin.
+- **Note line:** an optional `note` setting (schema version 3) draws one small line at the top or bottom margin, aligned left, center or right, shrunk to fit the page width.
+- **Text:** watermark text, captions and notes use Noto Sans (ADR 012), so Vietnamese is drawn exactly as typed. Unsupported characters and line breaks return 422.
+
+**Verification**
+- Backend: 28 new tests (`test_note_and_placement.py`) cover:
+  - Vietnamese text, NFC normalization and the embedded font;
+  - rejection of line breaks, tabs and unsupported characters;
+  - the four corners touching the margins;
+  - no ink inside the margin for large rotated watermarks;
+  - every note position and alignment;
+  - long notes shrinking to fit;
+  - notes following page selection in the layered PDF export;
+  - notes with an image watermark on an uploaded image;
+  - settings saved before notes existed.
+- Frontend: 9 new Vitest tests (`watermark.test.ts`) cover placement, fitting, note sizing, validation and the submitted settings. TypeScript and the production build passed.
+- `smoke_test.py` now submits "BẢN NHÁP" at `top_right` with a right-aligned Vietnamese note through the real API and checks their positions in the downloaded PDF. It also checks that a line break returns 422. All four smoke tests passed on the rebuilt stack.
+- Newman ran the 21-request Postman collection (25 executed requests, 35 assertions) with no failures. The full backend suite passed: 178 tests.
+- A 42 MB, 6000 × 6000 px PNG watermark image (previously refused with "Images must be at most 16 megapixels") was scaled down in the browser to 1500 × 1500 px to fit under 5 MB, uploaded and exported. A real logo compresses better and keeps 2,000 px. `imageResize.test.ts` covers the sizing rule (3 Vitest tests; 19 in total).
+- The frontend now sends `Cache-Control: no-cache` for the page and long-lived caching for hashed build files, so a rebuilt editor is picked up without a hard refresh.
+- In the browser, the sample PDF was edited with "BẢN NHÁP" at the top right and the note "Tài liệu này không được phép sao chép". The processed preview matched the editing preview. Saving a template stored the text, position and note; the Image toggle showed the in-place upload.
+
+## December 1, 2026: Red seals and dotted leader lines on image uploads
+
+A photographed Vietnamese form (JPEG) showed two problems: the red round seal and the "........" leader lines went under the watermark.
+
+**First pass: causes and changes**
+- The scan-dirt rule treated every small mark far from larger content as dirt, so leader dots were dropped. Now a small mark is dirt only when no two other small marks lie nearby.
+- Coverage was solved from luminance alone, and faded pink seal ink is close to paper in brightness. Strongly hued ink is now detected, and compact, dense clusters of it are reported as stamps (figure regions).
+
+**Second pass, after review in the editor**
+The first pass protected each stamp as one solid unit, paper included, and the boxed stamp was protected as a whole rectangle. The watermark then stopped in a hard line at the seal and the box. The user's requirement: a stamp is ink pressed on top, so the watermark must show between its strokes.
+- **Stamps are protected stroke by stroke.** Inside a stamp's outline, coverage is measured along the full colour vector from paper to ink, then raised by a square root. Faded ink is un-mixed into a deeper shade of the same ink. Over paper it composites back to its original colour; over the watermark it reads as a pink stroke, not a pale speck.
+- **`line_art()` no longer calls blurred ink a photograph.** The boxed stamp and the bold "Doc lap - Tu do - Hanh phuc" heading had 27-30% mid-tones and were protected as photograph rectangles. A figure that is at least 50% paper is now line art when at most 6% of its non-paper pixels lie farther than `max(4, short side / 300)` px from paper. On this image the boxed stamp and the heading measured 1-2%, while the photographs in the test images measured 22-80%.
+- **Ink about as bright as the paper must be clearly coloured.** Photo glare lighter than the paper and pale colour halos are no longer content.
+
+**Results on the form image**
+- Paper inside the round seal, inside the boxed stamp and around the heading lets the watermark through: 100%.
+- Red ink kept above the watermark: round seal 99.8% (mean opacity 0.90), boxed stamp 100% (mean opacity 0.94).
+- Leader dots: 0% unprotected.
+- Pale protected specks on the whole page fell from 69,548 px to 238 px.
+- Exports with a horizontal "AAAAAAAA" watermark at opacity 1 were reviewed at zoom. Watermark letters run through the seal and the box. No hard cut lines at stamp edges, no white specks around the star.
+
+**Verification**
+- 150 backend tests passed.
+- The new and updated tests were checked to fail on the previous code. They cover:
+  - dotted leaders kept while lone dust goes under the watermark;
+  - a red seal over black text: ink and crossed text above, paper inside eligible, colour fringes form no stamp;
+  - a blurred rectangular stamp is line art while a photograph is not;
+  - glare and pale halos are not content.
+- On the rebuilt stack, `smoke_test.py`, `layers_smoke_test.py`, `watermark_scope_smoke_test.py` and `template_smoke_test.py` passed.
+
+**Limits**
+- Very faint stamps, and stamps under 0.2% or over 15% of the page, are not detected as stamps. Their strokes are then handled as ordinary coloured content.
+- Grey or black stamps are handled as ordinary text.
+- Black text under a stamp keeps the stamp ink's appearance where they overlap.
+
+## November 30, 2026: CQRS, delete endpoint, CORS, migrations, Postman and frontend tests
+
+Closed the remaining gaps that could be closed without new hosting accounts or a technology change.
+
+**Architecture and code**
+- `docs/architecture.md`: C4 System Context, Container and Job Service Component diagrams, a dynamic view of job submission, a deployment view, and the five-question architecture review.
+- **CQRS in the Job Service** (`backend/services/job_cqrs/`): commands `SubmitJobCommand` and `ReleaseDocumentJobsCommand`; queries `GetJobStatusQuery`, `GetOwnedJobQuery` and `GetDocumentActivityQuery`, each with its own handler. Handlers return DTOs (`JobAcceptedDto`, `JobStatusDto`) and depend on ports that FastAPI dependency injection supplies. HTTP endpoints only bind, dispatch and map domain errors to status codes.
+- **`DELETE /api/documents/{id}`**: owner-only, returns 204 and removes all derived artifacts. It returns 409 while a job is active and restores the document in that case. Afterwards the document returns 404 and its jobs 410.
+- **CORS** restricted to `PUBLIC_ORIGIN`, with credentials.
+- **Versioned SQL migrations** for all four services, recorded in `schema_migrations`.
+- A Postman collection and Vitest frontend tests.
+
+**Results**
+- **Unit tests:**
+  - 146 backend tests passed (124 earlier plus 22 new: CQRS T1–T5 and related rules, the migration loader, CORS, and the delete and release guards).
+  - 7 frontend tests passed (workspace restore and storage safety).
+  - The production frontend build still type-checks.
+- **Migrations on the existing local databases:** all four recorded `1:baseline` without data changes.
+- **Integration on the rebuilt stack:**
+  - `smoke_test.py` passed, now including the delete lifecycle: 409 while busy, then 204, 404, 410, a 404 on repeat, and 404 for a stranger.
+  - `watermark_scope_smoke_test.py`, `layers_smoke_test.py`, `template_smoke_test.py`, `preview_failure_test.py` and `resilience_test.py` passed.
+- **Postman collection, run with Newman 6 inside the Compose network:** 23 requests and 33 assertions, 0 failures.
+- **Through the gateway:**
+  - Malformed JSON returns 422.
+  - A preflight from `http://localhost:8080` receives `Access-Control-Allow-Origin`; a preflight from `https://evil.example` does not.
+- **CI:** the workflow now also runs the frontend unit tests and the Newman collection, and still validates against the GitHub Actions schema. It has not yet run on GitHub.
+- **Not changed:**
+  - **JWT bearer authentication:** not added; see ADR 011.
+  - **Backend technology:** still Python/FastAPI rather than ASP.NET Core; this needs the lecturer's decision.
+  - **Deployment:** none configured.
+
 ## November 30, 2026: GitHub Actions continuous integration
 
 Added `.github/workflows/ci.yml` with four jobs: backend unit tests, the frontend type check and build, Docker Compose integration tests, and image publishing to GitHub Container Registry. Publishing runs only after a push to `main` passes the other jobs. Writing the integration job's secret step exposed a bug in `scripts/setup.ps1`: its pattern `^([A-Z_]+)=replace-me$` skipped names containing digits, so `S3_PASSWORD` kept the placeholder value `replace-me` in generated `.env` files. Both the script and the workflow now match `[A-Z0-9_]+`, and the workflow fails if any placeholder survives. Existing `.env` files are preserved by the script and must be corrected by hand.

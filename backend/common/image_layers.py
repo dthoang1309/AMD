@@ -6,7 +6,7 @@ import pymupdf
 from PIL import Image, ImageOps
 
 from common.layout import analyze
-from common.pdf import inspect_image, source_to_pdf, add_watermark
+from common.pdf import inspect_image, source_to_pdf, add_notes, add_watermark
 
 
 def normalized_image(source):
@@ -59,13 +59,14 @@ def foreground_image(source):
 
 
 def watermark_image_layers(source, settings):
-    """Original image, paper backing, watermark, then the matted foreground."""
+    """Original image, paper backing, watermark, the matted foreground, then the note line."""
     foreground, backing, _ = raster_layers(normalized_image(source))
     with pymupdf.open(stream=source_to_pdf(source)) as document:
         insert_layer(document[0], backing)
         base = document.tobytes()
     # add_watermark draws above the page content; the foreground goes on top.
-    result = add_watermark(base, settings)
+    result = add_watermark(base, settings.model_copy(update={'note': None}))
     with pymupdf.open(stream=result) as document:
         insert_layer(document[0], foreground)
-        return document.tobytes(garbage=3, deflate=True)
+        layered = document.tobytes(garbage=3, deflate=True)
+    return add_notes(layered, settings)

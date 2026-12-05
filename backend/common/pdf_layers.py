@@ -4,7 +4,7 @@ import pikepdf
 import pymupdf
 from PIL import Image
 
-from common.pdf import open_pdf, add_watermark, UnsupportedDocument
+from common.pdf import open_pdf, add_notes, add_watermark, UnsupportedDocument
 from common.image_layers import insert_layer, png_bytes, raster_layers
 from common.layout import MAX_REGIONS, Layout
 
@@ -211,7 +211,7 @@ def watermark_pdf_layers(source, settings):
             rect=pymupdf.Rect([float(v) for v in page.cropbox])
             with pymupdf.open() as blank:
                 blank.new_page(width=rect.width,height=rect.height)
-                stamp=add_watermark(blank.tobytes(),settings.model_copy(update={'page_scope':'all','pages':[]}))
+                stamp=add_watermark(blank.tobytes(),settings.model_copy(update={'page_scope':'all','pages':[],'note':None}))
             if scan is not None:
                 # Retain the original scan below; paper backing goes beneath the
                 # watermark and the matted foreground above the whole of it.
@@ -228,4 +228,5 @@ def watermark_pdf_layers(source, settings):
             if background:
                 page.contents_add(background,prepend=True)
         result=BytesIO();pdf.save(result)
-        return result.getvalue()
+    # The note line is printed last, above the page content.
+    return add_notes(result.getvalue(), settings)

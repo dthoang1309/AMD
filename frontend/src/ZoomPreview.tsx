@@ -1,20 +1,23 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Maximize } from 'lucide-react';
 
-export default function ZoomPreview({ children, comparison, zoom, onZoom }: {
+export default function ZoomPreview({ children, comparison, zoom, onZoom, aspect }: {
   children: ReactNode; comparison: boolean; zoom: number; onZoom: (value: number) => void;
+  aspect?: number;   // Page height / width, so 100% shows the whole page.
 }) {
   const viewport = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(600);
+  const [size, setSize] = useState({ width: 600, height: 0 });
   useEffect(() => {
     const element = viewport.current;
     if (!element) return;
-    const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
+    const observer = new ResizeObserver(([entry]) => setSize({ width: entry.contentRect.width, height: entry.contentRect.height }));
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
+  // Only the docked desktop preview has a fixed height to fit; on phones the page scrolls with the screen.
+  const docked = typeof window !== 'undefined' && !!window.matchMedia?.('(min-width: 761px)').matches;
+  const pageWidth = fittedPageWidth(docked ? size : { ...size, height: 0 }, comparison ? 2 : 1, aspect) * zoom / 100;
   const columns = comparison ? 2 : 1;
-  const pageWidth = Math.max(80, Math.min(700, (width - 48 - (columns - 1) * 18) / columns)) * zoom / 100;
   function fit() {
     onZoom(100);
     viewport.current?.scrollTo({ top: 0, left: 0 });
@@ -35,4 +38,16 @@ export default function ZoomPreview({ children, comparison, zoom, onZoom }: {
       </div>
     </div>
   </>;
+}
+
+/**
+ * Page width at 100% zoom: as wide as the viewport allows and, when the
+ * viewport has a height (the docked desktop preview), short enough for the
+ * whole page to be visible without scrolling.
+ */
+export function fittedPageWidth(viewport: { width: number; height: number }, columns: number, aspect?: number): number {
+  const byWidth = (viewport.width - (columns - 1) * 18) / columns;
+  // Leave room for the small page label above processed previews.
+  const byHeight = aspect && viewport.height > 0 ? (viewport.height - 24) / aspect : Infinity;
+  return Math.max(80, Math.min(700, byWidth, byHeight));
 }

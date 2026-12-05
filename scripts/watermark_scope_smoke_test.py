@@ -81,7 +81,9 @@ def main():
                 assert len(pdf) == 1 and 'IMAGE WATERMARK' in pdf[0].get_text()
             (artifacts / f'{kind}-watermarked.pdf').write_bytes(output)
         assert client.post('/api/documents', files={'file': ('fake.png', b'not an image')}).status_code == 422
-        assert client.post('/api/documents', files={'file': ('mismatch.jpg', image)}).status_code == 422
+        # The content decides the stored format, not the extension: a PNG named .jpg is stored as PNG.
+        renamed = client.post('/api/documents', files={'file': ('mismatch.jpg', image)})
+        assert renamed.status_code == 201 and renamed.json()['source_type'] == 'png', renamed.text
         (artifacts / 'selected-pages-result.pdf').write_bytes(selected)
     print('PASS: PNG/JPEG -> PDF, selected/current pages, content layering, original preservation, validation, idempotency, previews, and downloads.')
 

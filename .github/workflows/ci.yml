@@ -55,6 +55,8 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
+      - name: Unit tests
+        run: npm test
       - name: Type check and build
         run: npm run build
 
@@ -96,6 +98,13 @@ jobs:
         run: python scripts/layers_smoke_test.py
       - name: Template test
         run: python scripts/template_smoke_test.py
+      - name: Postman collection (Newman)
+        run: |
+          mkdir -p "$RUNNER_TEMP/postman"
+          curl -sf -o "$RUNNER_TEMP/postman/sample.pdf" http://localhost:8080/api/sample
+          printf 'not a Word document' > "$RUNNER_TEMP/postman/notes.docx"
+          npx --yes newman@6 run docs/postman/ClearDoc.postman_collection.json \
+            --working-dir "$RUNNER_TEMP/postman" --delay-request 1000 --color off
       - name: Show service logs on failure
         if: failure()
         run: |

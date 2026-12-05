@@ -8,7 +8,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from common.contracts import WatermarkSettings
 from common.image_layers import analyze_image, watermark_image_layers
-from common.layout import analyze
+from common.layout import analyze, content_pixels, line_art, rgb_array
 from common.pdf_layers import is_scan, prepare_pdf_layers, watermark_pdf_layers
 
 PAPER = (250, 249, 246)
@@ -406,3 +406,94 @@ def test_photographs_still_stay_whole_above_the_watermark():
     layout = analyze(document_page())
     fx0, fy0, fx1, fy1 = FIGURE
     assert (layout.alpha[fy0 + 3:fy1 - 3, fx0 + 3:fx1 - 3] == 255).all()
+
+
+def high_resolution_form():
+    """A phone-photo style form: grey paper, dotted leader lines, a red stamp and dust."""
+    image = Image.new('RGB', (3600, 2400), (229, 228, 228))
+    draw = ImageDraw.Draw(image)
+    for row in range(6):
+        y = 700 + row * 230
+        draw.text((300, y - 60), f'Field {row + 1}:', font=font(70), fill=(25, 25, 25))
+        for x in range(900, 3300, 22):                   # A dotted leader line of separate dots.
+            draw.ellipse((x, y, x + 9, y + 9), fill=(40, 40, 40))
+    draw.ellipse((150, 150, 650, 650), outline=(170, 30, 45), width=18)   # Red round seal.
+    draw.text((280, 360), 'SEAL', font=font(90), fill=(170, 30, 45))
+    for x, y in ((1700, 300), (2600, 450), (3300, 2250), (500, 2200)):    # Isolated scan dust.
+        draw.ellipse((x, y, x + 8, y + 8), fill=(60, 60, 60))
+    return image
+
+
+def test_dotted_leader_lines_stay_above_the_watermark_but_lone_dust_does_not():
+    image = high_resolution_form()
+    layout = analyze(image)
+    gray = np.asarray(image.convert('L')).astype(int)
+    dots = np.zeros(gray.shape, bool)
+    for row in range(6):
+        y = 700 + row * 230
+        dots[y:y + 10, 900:3310] = True
+    dots &= gray < 120
+    assert dots.sum() > 5000
+    assert (layout.alpha[dots] > 0).mean() > .99           # Every dot of every leader line is kept.
+    for x, y in ((1700, 300), (2600, 450), (3300, 2250), (500, 2200)):
+        assert (layout.alpha[y:y + 9, x:x + 9] == 0).all()  # Lone dust goes under the watermark.
+    rgb = np.asarray(image).astype(int)
+    seal = (rgb[..., 0] - np.maximum(rgb[..., 1], rgb[..., 2]) > 80)
+    assert (layout.alpha[seal] > 0).mean() > .99            # The red seal's ink stays above it,
+    assert (layout.alpha[220:330, 330:480] == 0).all()     # the paper inside the seal does not.
+    assert any(r['kind'] == 'figure' and r['x0'] < .05 and r['y1'] < .3 for r in layout.regions)
+
+
+def paper_away_from(ink, gap):
+    """Paper pixels at least ``gap`` pixels from any ink."""
+    return cv2.distanceTransform((~ink).astype(np.uint8), cv2.DIST_L2, 3) > gap
+
+
+def test_red_seal_over_black_text_keeps_its_ink_above_but_lets_the_watermark_through_its_paper():
+    image = Image.new('RGB', (2000, 1400), (231, 230, 228))
+    draw = ImageDraw.Draw(image)
+    for row in range(5):
+        draw.text((200, 300 + row * 120), 'Can cu ......... gio ......... ngay .........', font=font(60), fill=(30, 30, 30))
+    draw.ellipse((120, 220, 620, 720), outline=(165, 35, 50), width=16)
+    draw.ellipse((200, 300, 540, 640), outline=(165, 35, 50), width=10)
+    draw.regular_polygon((370, 470, 90), 5, fill=(165, 35, 50))
+    layout = analyze(image)
+    rgb = np.asarray(image).astype(int)
+    red = rgb[..., 0] - np.maximum(rgb[..., 1], rgb[..., 2]) > 80
+    black = rgb.max(axis=2) < 80
+    inside = np.zeros(red.shape, bool)
+    inside[230:710, 130:610] = True
+    assert (layout.alpha[red] > 0).mean() > .99              # Seal strokes stay above the watermark,
+    assert (layout.alpha[black & inside] > 0).mean() > .99   # so does the black text it crosses,
+    paper = paper_away_from(red | black, 6) & inside
+    assert paper.sum() > 50000
+    assert (layout.alpha[paper] == 0).mean() > .99           # and its paper lets the watermark through.
+    assert (layout.alpha[1000:1300, 1500:1900] == 0).all()   # Plain paper elsewhere stays eligible.
+    assert layout.summary()['figure'] >= 1                   # The seal is still reported.
+    fringed = analyze(fringed_text_page())                   # Thin colour fringes form no stamp.
+    assert fringed.summary()['figure'] == 0
+
+
+def test_a_blurred_rectangular_stamp_is_ink_on_paper_but_a_photograph_is_not():
+    image = Image.new('RGB', (3600, 2400), (228, 227, 227))
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((1400, 900, 2400, 1100), outline=(185, 50, 70), width=6)
+    draw.text((1430, 940), 'TRAT TU ATGT DUONG', font=font(110), fill=(185, 50, 70), stroke_width=2, stroke_fill=(185, 50, 70))
+    buffer = BytesIO()
+    image.filter(ImageFilter.GaussianBlur(3)).save(buffer, 'JPEG', quality=50)   # A soft phone photo.
+    binary, flat, paper, _ = content_pixels(rgb_array(Image.open(buffer).convert('RGB')))
+    # Over a fifth of the box is blurred mid-tones, yet every one lies on a
+    # thin stroke beside paper: the paper inside must let the watermark through.
+    assert line_art(flat, paper, (1395, 895, 2405, 1105))
+    binary, flat, paper, _ = content_pixels(rgb_array(document_page()))
+    assert not line_art(flat, paper, FIGURE)                  # A photograph stays one unit.
+
+
+def test_photo_glare_and_pale_colour_halos_are_not_content():
+    image = Image.new('RGB', (2400, 1600), (219, 217, 218))
+    draw = ImageDraw.Draw(image)
+    draw.text((300, 300), 'Text on the page', font=font(80), fill=(30, 30, 30))
+    draw.ellipse((1500, 700, 1560, 760), fill=(255, 249, 225))   # Glare, lighter than the paper.
+    draw.ellipse((1700, 700, 1760, 760), fill=(252, 195, 198))   # A pale pink smear.
+    layout = analyze(image.filter(ImageFilter.GaussianBlur(1)))
+    assert (layout.alpha[690:770, 1490:1770] == 0).all()

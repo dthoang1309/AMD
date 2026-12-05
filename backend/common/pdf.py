@@ -5,7 +5,7 @@ import warnings
 import pymupdf
 from PIL import Image, ImageOps
 
-from common import config
+from common import config, fonts, placement
 from common.contracts import WatermarkSettings
 
 
@@ -36,12 +36,17 @@ def open_pdf(data: bytes):
     return document
 
 
-def add_watermark(source: bytes, settings: WatermarkSettings) -> bytes:
-    """Draw the watermark above each selected page's existing content.
+def rgb(color: str) -> tuple[float, float, float]:
+    return tuple(int(color[index:index + 2], 16) / 255 for index in (1, 3, 5))
 
-    The layered exporters in pdf_layers and image_layers either draw it on a
-    blank page used as an underlay, or composite the original foreground above
-    the result.
+
+def add_watermark(source: bytes, settings: WatermarkSettings) -> bytes:
+    """Draw the watermark and optional note on each selected page.
+
+    Both go above the page's existing content here. The layered exporters in
+    pdf_layers and image_layers draw the watermark alone (as an underlay, or
+    beneath a composited foreground) so it sits beneath the document's
+    content, then call add_notes so the note line is printed on top of it all.
     """
     with open_pdf(source) as document:
         if any(number > document.page_count for number in settings.pages):
@@ -54,42 +59,61 @@ def add_watermark(source: bytes, settings: WatermarkSettings) -> bytes:
             if settings.kind != 'text':
                 from common.image_stamp import insert_image_stamp
                 insert_image_stamp(page, settings)
-                continue
-            rect = page.rect
-            margin = 24
-            font = pymupdf.Font("helv")
-            width = font.text_length(settings.text, fontsize=settings.font_size)
-            height = settings.font_size * (font.ascender - font.descender)
-            angle = math.radians(settings.rotation)
-            box_width = abs(width * math.cos(angle)) + abs(height * math.sin(angle))
-            box_height = abs(width * math.sin(angle)) + abs(height * math.cos(angle))
-            scale = min(1, (rect.width - margin * 2) / max(box_width, 1), (rect.height - margin * 2) / max(box_height, 1))
-            size = settings.font_size * scale
-            width = font.text_length(settings.text, fontsize=size)
-            box_height *= scale
-            box_width *= scale
-            cx = rect.width / 2
-            cy = rect.height / 2
-            if settings.position == "top":
-                cy = margin + box_height / 2
-            elif settings.position == "bottom":
-                cy = rect.height - margin - box_height / 2
-            if settings.position == "left":
-                cx = margin + box_width / 2
-            elif settings.position == "right":
-                cx = rect.width - margin - box_width / 2
-            if settings.position == "custom":
-                cx = max(margin + box_width / 2, min(rect.width - margin - box_width / 2, rect.width * settings.position_x / 100))
-                cy = max(margin + box_height / 2, min(rect.height - margin - box_height / 2, rect.height * settings.position_y / 100))
-            center = pymupdf.Point(cx, cy)
-            baseline = pymupdf.Point(center.x - width / 2, center.y + size * (font.ascender + font.descender) / 2)
-            color = tuple(int(settings.color[index:index + 2], 16) / 255 for index in (1, 3, 5))
-            page.insert_text(
-                baseline, settings.text, fontname="helv", fontsize=size, color=color,
-                fill_opacity=settings.opacity, stroke_opacity=settings.opacity,
-                morph=(center, pymupdf.Matrix(settings.rotation)),
-            )
+            else:
+                insert_text_watermark(page, settings)
+            if settings.note:
+                insert_note(page, settings.note)
+        document.subset_fonts()
         return document.tobytes(garbage=3, deflate=True)
+
+
+def insert_text_watermark(page, settings: WatermarkSettings) -> None:
+    font = fonts.font()
+    rect = page.rect
+    width = font.text_length(settings.text, fontsize=settings.font_size)
+    height = settings.font_size * (font.ascender - font.descender)
+    angle = math.radians(settings.rotation)
+    box_width = abs(width * math.cos(angle)) + abs(height * math.sin(angle))
+    box_height = abs(width * math.sin(angle)) + abs(height * math.cos(angle))
+    scale = placement.fit_scale(rect, box_width, box_height)
+    size = settings.font_size * scale
+    width = font.text_length(settings.text, fontsize=size)
+    cx, cy = placement.centre(rect, box_width * scale, box_height * scale, settings)
+    center = pymupdf.Point(cx, cy)
+    baseline = pymupdf.Point(center.x - width / 2, center.y + size * (font.ascender + font.descender) / 2)
+    page.insert_text(
+        baseline, settings.text, fontname=fonts.register(page), fontsize=size, color=rgb(settings.color),
+        fill_opacity=settings.opacity, stroke_opacity=settings.opacity,
+        morph=(center, pymupdf.Matrix(settings.rotation)),
+    )
+
+
+def add_notes(source: bytes, settings: WatermarkSettings) -> bytes:
+    """Print the note line on every selected page, above all of its content."""
+    if not settings.note:
+        return source
+    with open_pdf(source) as document:
+        for index, page in enumerate(document):
+            if settings.page_scope == "all" or index + 1 in settings.pages:
+                page.remove_rotation()
+                insert_note(page, settings.note)
+        document.subset_fonts()
+        return document.tobytes(garbage=3, deflate=True)
+
+
+def insert_note(page, note) -> None:
+    """One italic line of small text at the top or bottom margin, shrunk to fit the page width."""
+    font = fonts.font(fonts.ITALIC)
+    rect = page.rect
+    margin = placement.MARGIN
+    size = min(note.font_size, (rect.width - margin * 2) / max(font.text_length(note.text, fontsize=1), 1e-6))
+    width = font.text_length(note.text, fontsize=size)
+    x = margin if note.align == 'left' else rect.width - margin - width if note.align == 'right' else (rect.width - width) / 2
+    y = margin + font.ascender * size if note.position == 'top' else rect.height - margin + font.descender * size
+    page.insert_text(
+        pymupdf.Point(x, y), note.text, fontname=fonts.register(page, fonts.ITALIC), fontsize=size, color=rgb(note.color),
+        fill_opacity=note.opacity, stroke_opacity=note.opacity,
+    )
 
 
 def preview_pages(data: bytes):

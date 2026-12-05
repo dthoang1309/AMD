@@ -1,11 +1,12 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import * as pdfjs from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import type { LayoutRegion, Settings } from './api';
+import { FONT_FAMILY, LINE_HEIGHT, MARGIN, fitScale, noteSize, placementCentre, rotatedBox } from './watermark';
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 
-export default function PdfPage({ url, page, settings, sourceType = 'pdf', imageTextUrl, backingColor, regions, zoom = 100, currentPage = page + 1, onMove }: { url: string; page: number; zoom?: number; imageTextUrl?: string; backingColor?: string; regions?: LayoutRegion[]; settings?: Settings; sourceType?: 'pdf' | 'png' | 'jpeg'; currentPage?: number; onMove?: (x: number, y: number) => void }) {
+export default function PdfPage({ url, page, settings, sourceType = 'pdf', imageTextUrl, backingColor, regions, zoom = 100, currentPage = page + 1, onMove, onSize }: { url: string; page: number; zoom?: number; imageTextUrl?: string; backingColor?: string; regions?: LayoutRegion[]; settings?: Settings; sourceType?: 'pdf' | 'png' | 'jpeg'; currentPage?: number; onMove?: (x: number, y: number) => void; onSize?: (size: { width: number; height: number }) => void }) {
   const backingFilter = `paper-backing-${useId().replace(/:/g, '')}`;
   const [renderZoom, setRenderZoom] = useState(zoom);
   useEffect(() => {
@@ -20,6 +21,7 @@ export default function PdfPage({ url, page, settings, sourceType = 'pdf', image
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [dimensions, setDimensions] = useState({ width: 595, height: 842 });
+  useEffect(() => { onSize?.(dimensions); }, [dimensions.width, dimensions.height]);
   const sourceImage = useRef<HTMLImageElement>(null);
   function imageLoaded(image: HTMLImageElement) {
     const fit = image.naturalHeight >= image.naturalWidth ? Math.min(595 / image.naturalWidth, 842 / image.naturalHeight) : Math.min(842 / image.naturalWidth, 595 / image.naturalHeight);
@@ -60,35 +62,58 @@ export default function PdfPage({ url, page, settings, sourceType = 'pdf', image
     })();
     return () => { cancelled = true; render?.cancel(); void task.destroy(); };
   }, [url, page, sourceType, renderZoom]);
-  const angle = Math.abs((settings?.rotation || 0) * Math.PI / 180);
+  // Measure with the export's font (Noto Sans) once it has loaded, so the
+  // preview box, fitting and clamping match the exported watermark.
+  const [, setFontsLoaded] = useState(0);
+  const sample = `${settings?.text || ''} ${settings?.note?.text || ''}`;
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.all([globalThis.document.fonts?.load(`100px ${FONT_FAMILY}`, sample), globalThis.document.fonts?.load(`italic 100px ${FONT_FAMILY}`, sample)])
+      .then(() => { if (!cancelled) setFontsLoaded(count => count + 1); });
+    return () => { cancelled = true; };
+  }, [sample]);
+  const measurer = useMemo(() => globalThis.document.createElement('canvas').getContext('2d'), []);
+  const unitWidth = (text: string, italic = false) => {
+    if (!measurer) return text.length * .55;
+    measurer.font = `${italic ? 'italic ' : ''}100px ${FONT_FAMILY}`;
+    return measurer.measureText(text).width / 100;
+  };
   const imageTemplate = !!settings?.kind && settings.kind !== 'text';
-  const width = imageTemplate ? (settings?.image_width || 160) : (settings?.text.length || 1) * (settings?.font_size || 60) * .55;
-  const captionMeasure = globalThis.document.createElement('canvas').getContext('2d');
-  if (captionMeasure) captionMeasure.font = '100px Arial';
-  const captionUnitWidth = captionMeasure ? captionMeasure.measureText(settings?.text || '').width / 100 : (settings?.text.length || 1) * .55;
-  const captionSize = Math.min(settings?.font_size || 60, width / Math.max(captionUnitWidth, 1));
+  const textUnit = unitWidth(settings?.text || '');
+  const width = imageTemplate ? (settings?.image_width || 160) : textUnit * (settings?.font_size || 60);
+  const captionSize = Math.min(settings?.font_size || 60, width / Math.max(textUnit, 1));
   const imageHeight = width / (settings?.image_aspect_ratio || 1);
-  const height = imageTemplate ? imageHeight + (settings?.kind === 'image_text' ? 8 + captionSize * 1.374 : 0) : (settings?.font_size || 60) * 1.374;
-  const boxWidth = width * Math.cos(angle) + height * Math.sin(angle);
-  const boxHeight = width * Math.sin(angle) + height * Math.cos(angle);
-  const scale = Math.min(1, (dimensions.width - 48) / Math.max(boxWidth, 1), (dimensions.height - 48) / Math.max(boxHeight, 1));
-  const minX = (24 + boxWidth * scale / 2) / dimensions.width * 100;
-  const minY = (24 + boxHeight * scale / 2) / dimensions.height * 100;
+  const height = imageTemplate ? imageHeight + (settings?.kind === 'image_text' ? 8 + captionSize * LINE_HEIGHT : 0) : (settings?.font_size || 60) * LINE_HEIGHT;
+  const rotated = rotatedBox(width, height, settings?.rotation || 0);
+  const scale = fitScale(dimensions, rotated);
+  const boxWidth = rotated.width, boxHeight = rotated.height;
+  const minX = (MARGIN + boxWidth * scale / 2) / dimensions.width * 100;
+  const minY = (MARGIN + boxHeight * scale / 2) / dimensions.height * 100;
   const clampX = (value: number) => Math.max(minX, Math.min(100 - minX, value));
   const clampY = (value: number) => Math.max(minY, Math.min(100 - minY, value));
-  const top = settings?.position === 'custom' ? clampY(settings.position_y ?? 50) : settings?.position === 'top' ? (24 + boxHeight * scale / 2) / dimensions.height * 100 : settings?.position === 'bottom' ? 100 - (24 + boxHeight * scale / 2) / dimensions.height * 100 : 50;
-  const left = settings?.position === 'custom' ? clampX(settings.position_x ?? 50) : settings?.position === 'left' ? (24 + boxWidth * scale / 2) / dimensions.width * 100 : settings?.position === 'right' ? 100 - (24 + boxWidth * scale / 2) / dimensions.width * 100 : 50;
+  const centre = placementCentre(settings || { position: 'center' }, dimensions, { width: boxWidth * scale, height: boxHeight * scale });
+  const top = centre.y / dimensions.height * 100;
+  const left = centre.x / dimensions.width * 100;
+  const note = settings?.note && settings.note.text.trim() ? settings.note : null;
+  const noteFont = note ? noteSize(note, dimensions.width, unitWidth(note.text.trim(), true)) : 0;
   const selected = !settings || settings.page_scope === 'all' || (settings.page_scope === 'current' && !settings.pages.length) || settings.pages.includes(currentPage);
   return <div ref={sheet} className="pdf-sheet" style={{ aspectRatio: `${dimensions.width}/${dimensions.height}` }}>
     {sourceType === 'pdf' ? <canvas ref={canvas} style={{ position: 'relative', zIndex: 2 }} aria-label={`Document page ${page + 1}`} /> : <img ref={sourceImage} className="source-image" src={url} alt="Uploaded image" onLoad={event => imageLoaded(event.currentTarget)} onError={() => { setError('Image preview could not load.'); setLoading(false); }} />}
     {/* The watermark waits for the prepared foreground so it is never shown above content. */}
     {settings && selected && !loading && !error && imageTextUrl && maskLoaded === imageTextUrl && <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: 3 }}><div className="watermark-overlay" style={{
-      top: `${top}%`, left: `${left}%`, color: settings.color, opacity: settings.opacity, zIndex: 3,
+      top: `${top}%`, left: `${left}%`, color: settings.color, opacity: settings.opacity, zIndex: 3, lineHeight: imageTemplate ? undefined : LINE_HEIGHT,
       fontSize: `${settings.font_size * scale / dimensions.width * 100}cqw`,
       transform: `translate(-50%, -50%) rotate(${-settings.rotation}deg)`,
       width: imageTemplate ? `${width * scale / dimensions.width * 100}cqw` : undefined,
       whiteSpace: imageTemplate ? 'normal' : undefined,
-    }}>{imageTemplate ? <><img src={`/api/documents/${settings.image_document_id}/original`} alt="Watermark artwork" style={{ display: 'block', width: '100%', height: `${imageHeight * scale / dimensions.width * 100}cqw`, objectFit: 'contain' }} />{settings.kind === 'image_text' && <span style={{ display: 'block', fontFamily: 'Arial, sans-serif', fontWeight: 400, textAlign: 'center', whiteSpace: 'nowrap', paddingTop: `${8 * scale / dimensions.width * 100}cqw`, fontSize: `${captionSize * scale / dimensions.width * 100}cqw`, lineHeight: 1.374 }}>{settings.text}</span>}</> : settings.text}</div></div>}
+    }}>{imageTemplate ? !settings.image_document_id ? null : <><img src={`/api/documents/${settings.image_document_id}/original`} alt="Watermark artwork" style={{ display: 'block', width: '100%', height: `${imageHeight * scale / dimensions.width * 100}cqw`, objectFit: 'contain' }} />{settings.kind === 'image_text' && <span style={{ display: 'block', fontWeight: 400, textAlign: 'center', whiteSpace: 'nowrap', paddingTop: `${8 * scale / dimensions.width * 100}cqw`, fontSize: `${captionSize * scale / dimensions.width * 100}cqw`, lineHeight: LINE_HEIGHT }}>{settings.text}</span>}</> : settings.text}</div>
+</div>}
+    {/* The note line is printed on top of everything, as in the export. */}
+    {settings && selected && note && !loading && !error && <div className="note-overlay" style={{
+      left: `${MARGIN / dimensions.width * 100}%`, right: `${MARGIN / dimensions.width * 100}%`,
+      [note.position]: `${MARGIN / dimensions.height * 100}%`, textAlign: note.align, color: note.color, opacity: note.opacity,
+      fontSize: `${noteFont / dimensions.width * 100}cqw`, lineHeight: LINE_HEIGHT,
+    }}>{note.text.trim()}</div>}
     {settings && imageTextUrl && backingColor && <>
       {/* Matted foregrounds have soft edges. As in the export, plain paper goes
           beneath the watermark under every foreground pixel, so the original

@@ -4,6 +4,24 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
 
+from common import fonts
+
+
+class NoteSettings(BaseModel):
+    """A small line of text such as "Do not copy", placed at the top or bottom of each page."""
+    model_config = ConfigDict(extra="forbid")
+    text: str = Field(min_length=1, max_length=120)
+    position: Literal["top", "bottom"] = "bottom"
+    align: Literal["left", "center", "right"] = "center"
+    font_size: int = Field(default=9, ge=6, le=24)
+    color: str = Field(default="#5f5e5a", pattern=r"^#[0-9a-fA-F]{6}$")
+    opacity: float = Field(default=0.9, ge=0, le=1)
+
+    @field_validator("text")
+    @classmethod
+    def drawable_text(cls, value: str) -> str:
+        return fonts.clean_text(value)
+
 
 class WatermarkSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -17,14 +35,15 @@ class WatermarkSettings(BaseModel):
     opacity: float = Field(default=0.2, ge=0, le=1)
     font_size: int = Field(default=60, ge=12, le=120)
     rotation: int = Field(default=45, ge=-90, le=90)
-    position: Literal["center", "top", "bottom", "left", "right", "custom"] = "center"
+    position: Literal["center", "top", "bottom", "left", "right", "top_left", "top_right", "bottom_left", "bottom_right", "custom"] = "center"
     position_x: float = Field(default=50, ge=0, le=100, allow_inf_nan=False)
     position_y: float = Field(default=50, ge=0, le=100, allow_inf_nan=False)
     layer: Literal["under_content", "under_image"] = "under_content"
     page_scope: Literal["all", "current", "selected"] = "all"
     pages: list[int] = Field(default_factory=list, max_length=50)
     template_id: Literal["draft", "confidential", "sample", "copyright", "personalized", "custom"] = "draft"
-    schema_version: Literal[1, 2] = 1
+    note: NoteSettings | None = None
+    schema_version: Literal[1, 2, 3] = 1
 
     @model_validator(mode="after")
     def valid_pages(self):
@@ -43,10 +62,8 @@ class WatermarkSettings(BaseModel):
     @field_validator("text")
     @classmethod
     def supported_text(cls, value: str) -> str:
-        value = value.strip()
-        if not value or any(ord(character) < 32 or ord(character) > 126 for character in value):
-            raise ValueError("Use printable English letters, numbers, and symbols in this first release.")
-        return value
+        # Any language the watermark font covers (English and Vietnamese included).
+        return fonts.clean_text(value)
 
 
 class ImagePreparationSettings(BaseModel):

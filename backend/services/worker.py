@@ -10,12 +10,11 @@ from psycopg.types.json import Jsonb
 
 from common.broker import connection, flush_outbox, publish, topology
 from common.contracts import PREPARATION_OPERATIONS, Event, event
-from common.db import connect, enqueue, initialize
+from common.db import connect, enqueue, migrate
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s level=%(levelname)s %(message)s')
 logger = logging.getLogger("cleardoc")
 ROLE = os.environ.get("WORKER_ROLE", "processing")
-WORKER_SCHEMA = "CREATE TABLE IF NOT EXISTS receipts(job_id uuid PRIMARY KEY, output jsonb NOT NULL, completed_at timestamptz NOT NULL DEFAULT now());"
 
 
 def apply_job_event(payload):
@@ -81,11 +80,8 @@ def record_failure(database, payload, message):
 
 
 def run():
-    if ROLE == "job-events":
-        from services.job import SCHEMA
-        initialize(SCHEMA)
-    else:
-        initialize(WORKER_SCHEMA)
+    # The event consumer belongs to the Job Service and shares its database.
+    migrate("job" if ROLE == "job-events" else ROLE)
     while True:
         try:
             with connection() as rabbit:

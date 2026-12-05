@@ -4,8 +4,7 @@ import time
 import httpx
 
 from common import config, storage
-from common.db import connect, initialize
-from services.document import SCHEMA
+from common.db import connect, migrate
 
 logging.basicConfig(level=logging.INFO)
 
@@ -28,7 +27,7 @@ def sweep():
 
 
 if __name__ == "__main__":
-    initialize(SCHEMA)
+    migrate("document")
     while True:
         try:
             sweep()

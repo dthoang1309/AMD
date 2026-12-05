@@ -2,40 +2,28 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
+import httpx
 import pymupdf
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response, UploadFile
 
 from common import config, storage
 from common.auth import check_origin, create_session, internal, session
-from common.db import connect, initialize
-from common.pdf import UnsupportedDocument, open_pdf, inspect_image
-
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS documents (
-    id uuid PRIMARY KEY,
-    owner text NOT NULL,
-    filename text NOT NULL,
-    source_key text NOT NULL,
-    byte_size integer NOT NULL,
-    page_count integer NOT NULL,
-    created_at timestamptz NOT NULL DEFAULT now(),
-    expires_at timestamptz NOT NULL DEFAULT now() + interval '24 hours',
-    deleted_at timestamptz
-);
-CREATE INDEX IF NOT EXISTS documents_owner ON documents(owner);
-ALTER TABLE documents ADD COLUMN IF NOT EXISTS source_type text NOT NULL DEFAULT 'pdf';
-"""
+from common.db import connect, migrate
+from common.images import IMAGE_SUFFIXES, SUPPORTED_MESSAGE, normalize_image
+from common.pdf import UnsupportedDocument, open_pdf
+from common.web import allow_application_origin
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    initialize(SCHEMA)
+    migrate("document")
     storage.ensure_bucket()
     yield
 
 
-app = FastAPI(title="ClearDoc Document Service", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="ClearDoc Document Service", version="0.2.0", lifespan=lifespan)
+allow_application_origin(app)
 
 
 @app.get("/health")
@@ -48,7 +36,7 @@ def health():
 @app.get("/api/session")
 def bootstrap(request: Request, response: Response):
     create_session(request, response)
-    return {"max_file_mb": 20, "max_pages": 50, "supported_formats": ["pdf", "png", "jpeg"], "supported_operations": ["add"]}
+    return {"max_file_mb": 20, "max_pages": 50, "supported_formats": ["pdf", "png", "jpeg", "webp", "avif", "heic", "gif", "bmp", "tiff"], "supported_operations": ["add"]}
 
 
 @app.get("/api/sample")
@@ -83,21 +71,24 @@ def sample():
 def upload(file: UploadFile, owner: str = Depends(session)):
     filename = (file.filename or "document.pdf").replace("\\", "/").split("/")[-1][:180]
     suffix = filename.lower().rsplit('.', 1)[-1]
-    if suffix not in ("pdf", "png", "jpg", "jpeg"):
-        raise HTTPException(415, "Choose a PDF, PNG, or JPEG file. Word documents are not supported.")
+    if suffix != "pdf" and suffix not in IMAGE_SUFFIXES:
+        raise HTTPException(415, f"{SUPPORTED_MESSAGE} Word documents are not supported.")
     data = file.file.read(config.MAX_BYTES + 1)
     if len(data) > config.MAX_BYTES:
         raise HTTPException(413, "Your document exceeds the 20 MB upload limit.")
     try:
-        source_type = "pdf" if suffix == "pdf" else "jpeg" if suffix in ("jpg", "jpeg") else "png"
-        if source_type == "pdf":
+        if suffix == "pdf":
+            source_type = "pdf"
             with open_pdf(data) as pdf:
                 page_count = pdf.page_count
         else:
-            profile = inspect_image(data)
-            if profile["ext"] != source_type:
-                raise UnsupportedDocument("The image content does not match its file extension.")
-            page_count = 1
+            # Other image formats are stored as PNG or JPEG (a multi-page TIFF as PDF);
+            # the content decides the format, not the extension.
+            stored = normalize_image(data)
+            data, source_type, page_count = stored.data, stored.source_type, stored.page_count
+            if source_type == "pdf":
+                with open_pdf(data) as pdf:
+                    page_count = pdf.page_count
     except UnsupportedDocument as error:
         raise HTTPException(422, str(error))
     identifier = str(uuid4())
@@ -140,6 +131,37 @@ def original(identifier: UUID, owner: str = Depends(session)):
 def metadata(identifier: UUID, response: Response, owner: str = Depends(session)):
     response.headers["Cache-Control"] = "no-store"
     return public_document(find_document(identifier, owner))
+
+
+@app.delete("/api/documents/{identifier}", status_code=204, dependencies=[Depends(check_origin)])
+def delete_document(identifier: UUID, owner: str = Depends(session)):
+    """Delete an owned document and every artifact derived from it now,
+    instead of waiting for the 24-hour expiry."""
+    with connect() as database:
+        row = database.execute(
+            "SELECT expires_at FROM documents WHERE id=%s AND owner=%s AND deleted_at IS NULL",
+            (identifier, owner)).fetchone()
+        if not row:
+            raise HTTPException(404, "Document not found.")
+        # Expire first so no new job can be accepted for this document meanwhile.
+        database.execute("UPDATE documents SET expires_at=now() WHERE id=%s", (identifier,))
+    try:
+        released = httpx.post(
+            f"{config.JOB_URL}/internal/documents/{identifier}/release",
+            headers={"x-internal-token": config.INTERNAL_TOKEN}, timeout=10,
+        )
+    except httpx.HTTPError:
+        released = None
+    if released is None or released.status_code != 204:
+        with connect() as database:  # Undo: the document stays available.
+            database.execute("UPDATE documents SET expires_at=%s WHERE id=%s", (row["expires_at"], identifier))
+        if released is not None and released.status_code == 409:
+            raise HTTPException(409, "This document is still being processed. Try again when the job finishes.")
+        raise HTTPException(503, "The document could not be deleted right now. Please retry.")
+    storage.delete_prefix(f"documents/{identifier}/")
+    with connect() as database:
+        database.execute("DELETE FROM documents WHERE id=%s", (identifier,))
+    return Response(status_code=204)
 
 
 @app.get("/internal/documents/{identifier}", dependencies=[Depends(internal)])

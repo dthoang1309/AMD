@@ -145,13 +145,15 @@ def drop_specks(binary, max_area):
 def drop_isolated_specks(binary):
     """Remove scan dirt: tiny marks with no other content nearby.
 
-    Punctuation, i-dots and diacritics sit next to their letters, so only
-    marks far from everything else go; the watermark then covers them.
+    Punctuation, i-dots and diacritics sit next to their letters, and the
+    dots of a dotted leader line ("........") or of stippling sit next to each
+    other, so only a mark that is truly alone goes: no larger content and
+    fewer than two other small marks within reach. The watermark then covers it.
     """
     h, w = binary.shape
     short = min(h, w)
     max_area, radius = max(6, round((short / 300) ** 2 * 4)), max(6, round(short / 60))
-    count, labels, stats, _ = cv2.connectedComponentsWithStats(binary, connectivity=8)
+    count, labels, stats, centroids = cv2.connectedComponentsWithStats(binary, connectivity=8)
     if count <= 1:
         return binary
     small = stats[:, cv2.CC_STAT_AREA] <= max_area
@@ -160,7 +162,17 @@ def drop_isolated_specks(binary):
     reach = cv2.dilate(larger.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * radius + 1,) * 2)) > 0
     keep = np.zeros(count, bool)
     keep[np.unique(labels[reach & (labels > 0)])] = True   # Small marks near larger content.
-    dirt = small & ~keep
+    # Small marks in a group (dotted lines, stippling): count the other marks
+    # whose centres lie within twice that reach, so the end dot of a leader
+    # line still sees its neighbours on one side.
+    centres = np.zeros((h, w), np.float32)
+    xs = np.clip(centroids[1:, 0].round().astype(int), 0, w - 1)
+    ys = np.clip(centroids[1:, 1].round().astype(int), 0, h - 1)
+    np.add.at(centres, (ys[small[1:]], xs[small[1:]]), 1)
+    nearby = cv2.boxFilter(centres, -1, (4 * radius + 1,) * 2, normalize=False, borderType=cv2.BORDER_CONSTANT)
+    grouped = np.zeros(count, bool)
+    grouped[1:] = nearby[ys, xs] - 1 >= 2
+    dirt = small & ~keep & ~grouped
     if not dirt.any():
         return binary
     binary = binary.copy()
@@ -181,7 +193,17 @@ def line_art(rgb, paper, box):
     paper_like = (np.abs(region - paper.astype(np.int16)).max(axis=2) < 30).mean()
     luminance = region @ np.array([.299, .587, .114])
     dark = (luminance < float(paper @ np.array([.299, .587, .114])) - 120).mean()
-    return paper_like >= .5 and 1 - paper_like - dark <= .2
+    if paper_like < .5:
+        return False
+    if 1 - paper_like - dark <= .2:
+        return True
+    # Blurry bold print and coloured stamps have many mid-tones, but every one
+    # lies on a thin stroke right beside paper. A photograph's tones fill
+    # broad areas far from any paper.
+    reach = max(4, round(min(rgb.shape[:2]) / 300))
+    strokes = (np.abs(region - paper.astype(np.int16)).max(axis=2) >= 30).astype(np.uint8)
+    inner = cv2.distanceTransform(strokes, cv2.DIST_L2, 3) > reach
+    return inner.mean() <= .06
 
 
 def content_pixels(rgb):
@@ -464,7 +486,75 @@ def classify(binary):
     return tables, figures, lines
 
 
-def matte(rgb, paper, gain, binary, mask, hard, strip=64):
+STAMP_CHROMA = 50     # Saturation above the paper's that marks coloured ink.
+
+
+def coloured_ink(rgb, binary, paper, away_from_dark=False):
+    """Strokes of genuinely coloured ink (stamps, coloured pen or print).
+
+    The ink must be clearly coloured and reasonably light (red, blue, violet):
+    very dark ink such as navy text has some channel spread but no real hue.
+    Thin remains such as sub-pixel colour fringes are opened away. Fringes
+    also hug dark text, so ``away_from_dark`` additionally discards coloured
+    pixels right beside dark ink; a stamp crossing black text loses only its
+    crossing points. Returns a uint8 0/1 mask.
+    """
+    brightest = rgb.max(axis=2).astype(np.int16)
+    spread = brightest - rgb.min(axis=2)
+    chroma = spread - int(paper.max() - paper.min())
+    hued = (chroma >= STAMP_CHROMA) & (brightest >= 100) & (spread >= brightest * .4)
+    coloured = hued & (binary > 0)
+    if away_from_dark:
+        dark = (rgb @ np.array([.299, .587, .114]) < 90) & ~hued & (binary > 0)
+        coloured &= ~(cv2.dilate(dark.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0)
+    coloured = coloured.astype(np.uint8)
+    return cv2.morphologyEx(coloured, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+
+
+def find_stamps(coloured):
+    """Find coloured stamps and seals: compact clusters of coloured ink.
+
+    A seal reads as one object, so the watermark should not run through the
+    paper between its rings, star and lettering. Long coloured text lines are
+    rejected by their elongation, scattered marks by their low ink density.
+
+    Returns (x0, y0, x1, y1, convex hull points) tuples in image coordinates.
+    """
+    h, w = coloured.shape
+    if not coloured.any():
+        return []
+    factor = min(1, 1000 / max(h, w))
+    small = cv2.resize(coloured * 255, (max(1, round(w * factor)), max(1, round(h * factor))),
+                       interpolation=cv2.INTER_AREA) > 0
+    sh, sw = small.shape
+    short = min(sh, sw)
+    size = max(3, round(short * .02)) | 1
+    closed = cv2.morphologyEx(small.astype(np.uint8), cv2.MORPH_CLOSE,
+                              cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size, size)))
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(closed, connectivity=8)
+    stamps = []
+    for label in range(1, count):
+        x, y, bw, bh, _ = (int(v) for v in stats[label])
+        if min(bw, bh) < short * .04 or max(bw, bh) > 3 * min(bw, bh):
+            continue  # Too small, or an elongated line of coloured text.
+        hull = cv2.convexHull(cv2.findNonZero((labels == label).astype(np.uint8)))
+        hull_area = cv2.contourArea(hull)
+        if not sh * sw * .002 <= hull_area <= sh * sw * .15:
+            continue
+        inside = np.zeros((sh, sw), np.uint8)
+        cv2.fillConvexPoly(inside, hull, 1)
+        if (small & (inside > 0)).sum() < hull_area * .08:
+            continue  # Scattered coloured marks, not one stamp.
+        points = np.round(hull.reshape(-1, 2) / factor).astype(np.int32)
+        points[:, 0] = points[:, 0].clip(0, w - 1)
+        points[:, 1] = points[:, 1].clip(0, h - 1)
+        x0, y0 = points.min(axis=0)
+        x1, y1 = points.max(axis=0) + 1
+        stamps.append((int(x0), int(y0), int(x1), int(y1), points))
+    return stamps
+
+
+def matte(rgb, paper, gain, binary, mask, hard, colour_zone=None, strip=64):
     """Soft, decontaminated edges for the protected foreground.
 
     An anti-aliased edge pixel is a mix C = a*F + (1 - a)*P of the content
@@ -478,7 +568,8 @@ def matte(rgb, paper, gain, binary, mask, hard, strip=64):
     to recognised ink are considered.
 
     ``binary`` marks content pixels, ``mask`` protected pixels (content widened
-    to cover anti-aliasing) and ``hard`` whole figures and panels,
+    to cover anti-aliasing), ``colour_zone`` the surroundings of coloured ink
+    strokes (stamps), and ``hard`` whole figures and panels,
     whose interiors stay opaque and whose rims are matted against their own
     interior colour. Processed in row strips to bound memory.
 
@@ -523,6 +614,26 @@ def matte(rgb, paper, gain, binary, mask, hard, strip=64):
         # close to the paper's brightness (e.g. yellow) needs the colour vector.
         a = np.where(paper_l - ink_l >= 30, by_luma, by_colour)
         a = np.where(D < 40, 0, a)  # 'Ink' this close to paper is compression noise, not content.
+        # Ink about as bright as the paper must be clearly coloured (yellow
+        # print). Photo glare (lighter than the paper) and pale colour halos
+        # are not; on top of the watermark they would read as white specks.
+        ink_top, ink_spread = ink.max(axis=2), ink.max(axis=2) - ink.min(axis=2)
+        a = np.where((paper_l - ink_l < 30) & (ink_spread < ink_top * .4), 0, a)
+        # Coloured ink (a red stamp, blue pen, coloured text) is pressed onto
+        # the page, so its faded parts are thin ink, not paper. Measure their
+        # coverage along the full colour vector from paper to ink, then raise
+        # it (square root): the un-mixed colour becomes a deeper shade of the
+        # same ink, so a pale pink stroke stays a pink stroke on top of the
+        # watermark instead of a pale speck, and over paper it composites back
+        # to its original colour. Only genuinely coloured ink (light enough
+        # and saturated) qualifies; dark text tinted by colour fringes does not.
+        hue_paper = P - paper_l[..., None]
+        hue_ink = ink - ink_l[..., None] - hue_paper
+        hue_strength = np.sqrt((hue_ink * hue_ink).sum(axis=2))
+        in_colour = (colour_zone[y0:y1] > 0) if colour_zone is not None else np.zeros(D.shape, bool)
+        hue_ink_here = in_colour & (hue_strength >= 40) & (ink_top >= 100) & (ink_spread >= ink_top * .4) & (D >= 40)
+        thin_ink = np.sqrt(np.where(by_colour >= .12, by_colour, 0))
+        a = np.where(hue_ink_here, np.maximum(a, thin_ink), a)
         # Strongly coloured pixels (a logo, coloured text) are content even when
         # bright; the pale blotches JPEG adds around letters are not.
         # Saturation, not distance from paper: sub-pixel and JPEG fringes of dark
@@ -533,7 +644,9 @@ def matte(rgb, paper, gain, binary, mask, hard, strip=64):
         a = np.maximum(a, strength)
         a = np.where(zone & ink_known, a, 0)
         a = np.where(zone & (a < .12), 0, a)  # Faint specks are noise: the watermark covers them.
-        solid_ink = glyph_core[y0:y1] & (a >= .5)
+        # Solid letter cores keep their own pixels; thin coloured ink is
+        # un-mixed instead, or a pale pink core would become a pale speck.
+        solid_ink = glyph_core[y0:y1] & (a >= .5) & ~hue_ink_here
         # Figures and panels: rims are matted against the interior colour.
         hard_strip, core_strip = hard[y0:y1] > 0, core[y0:y1]
         fill, fill_known = estimate(core_strip.astype(np.float32), 9)
@@ -552,7 +665,7 @@ def matte(rgb, paper, gain, binary, mask, hard, strip=64):
         unmixed = (C - (1 - a)[..., None] * P) / np.maximum(a, 1e-3)[..., None]
         # Coloured content keeps its own (un-mixed) colour; dark ink edges take
         # the clean ink colour.
-        keep_own = (rim_strip | coloured) & (a > 0)
+        keep_own = (rim_strip | coloured | hue_ink_here) & (a > 0)
         edge_colour = np.where(keep_own[..., None], unmixed, np.where(rim_strip[..., None], fill, ink))
         known = ink_known | rim_strip
         out = np.where(((a < 1) & known)[..., None], np.clip(edge_colour, 0, 255), C)
@@ -579,11 +692,13 @@ def analyze(image):
         return (max(0, int(x / scale) - pad), max(0, int(y / scale) - pad),
                 min(width, int(np.ceil((x + w) / scale)) + pad), min(height, int(np.ceil((y + h) / scale)) + pad))
 
+    whole_figures = []  # Figures protected as whole rectangles (not line art).
     for box in figures:
         x0, y0, x1, y1 = original(box, 2)
         if line_art(flat, paper, original(box)):
             continue  # Ink on paper: its strokes are already protected pixel by pixel.
         mask[y0:y1, x0:x1] = hard[y0:y1, x0:x1] = 255
+        whole_figures.append((x0, y0, x1, y1))
 
     def overlap(a, b):
         return max(0, min(a[2], b[2]) - max(a[0], b[0])) * max(0, min(a[3], b[3]) - max(a[1], b[1]))
@@ -605,11 +720,30 @@ def analyze(image):
         hard[y0:y1, x0:x1] |= grown
         panels.append(box)
 
+    stamps = []
+    coloured = coloured_ink(flat, binary, paper)
+    # Faded edges of coloured strokes; colour fringes of dark text are excluded.
+    colour_zone = cv2.dilate(coloured_ink(flat, binary, paper, away_from_dark=True), np.ones((7, 7), np.uint8))
+    for x0, y0, x1, y1, hull in find_stamps(coloured):
+        box = (x0, y0, x1, y1)
+        if any(overlap(box, block) >= area(box) * .8
+               for block in whole_figures + [original(b) for b in tables] + panels):
+            continue  # Already protected as part of a whole figure, table or panel.
+        # A stamp is ink pressed onto the page: its strokes stay above the
+        # watermark, the paper between them lets the watermark through. Inside
+        # its outline every stroke, faint or crossing black text, is measured
+        # along the stamp's hue.
+        shape = np.zeros((height, width), np.uint8)
+        cv2.fillConvexPoly(shape, hull, 255)
+        shape = cv2.dilate(shape, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)))
+        colour_zone |= shape
+        stamps.append(box)
+
     def inside_panel(box):
         cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
         return any(px0 <= cx <= px1 and py0 <= cy <= py1 for px0, py0, px1, py1 in panels)
     regions = []
-    for kind, boxes in (('panel', panels), ('figure', [original(b) for b in figures]),
+    for kind, boxes in (('panel', panels), ('figure', [original(b) for b in figures] + stamps),
                         ('table', [original(b) for b in tables]), ('text', [original(b) for b in lines])):
         for box in boxes:
             if kind != 'panel' and inside_panel(box):
@@ -618,7 +752,7 @@ def analyze(image):
             regions.append({'kind': kind, 'x0': round(x0 / width, 4), 'y0': round(y0 / height, 4),
                             'x1': round(x1 / width, 4), 'y1': round(y1 / height, 4)})
     del flat, small  # Release detection copies before matting (memory-bounded workers).
-    alpha, colour, backing = matte(rgb, paper, gain, binary, mask, hard)
+    alpha, colour, backing = matte(rgb, paper, gain, binary, mask, hard, colour_zone)
     under = backing[alpha > 0][::997]  # A sample is enough for the typical colour.
     typical = np.median(under, axis=0) if len(under) else np.clip(paper, 0, 255)
     return Layout(mask=mask, regions=regions[:MAX_REGIONS], alpha=alpha, colour=colour, backing=backing,

@@ -26,6 +26,7 @@ pydantic==2.14.1
 pydantic_core==2.50.1
 Pygments==2.21.0
 pymupdf==1.28.2
+pymupdf-fonts==1.0.5
 pytest==9.1.1
 python-dateutil==2.9.0.post0
 python-multipart==0.0.32
@@ -38,6 +39,7 @@ tzdata==2026.5
 urllib3==2.8.0
 uvicorn==0.54.0
 Pillow==12.3.0
+pillow-heif==1.8.1
 
 pikepdf==10.18.1
 lxml==6.1.3

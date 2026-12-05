@@ -14,3 +14,5 @@ httpx
 pytest
 
 pikepdf==10.18.1
+pymupdf-fonts
+pillow-heif
