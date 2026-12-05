@@ -1,0 +1,157 @@
+﻿Issue Id,Parent Id,Issue Type,Summary,Description,Priority,Story Points,Assignee,Sprint,Status,Labels,Labels
+1,,Epic,E1 Document intake and validation,Accept PDFs and images safely and turn them into a document the pipeline can process.,,,,,Done,ClearDoc,
+2,,Epic,E2 Watermark design,"Text and image watermarks, style, templates and the note line.",,,,,In Progress,ClearDoc,
+3,,Epic,E3 Placement and page selection,Where the watermark goes and on which pages.,,,,,Done,ClearDoc,
+4,,Epic,E4 Content layering and layout analysis,"Keep document content above the watermark for PDFs, images and scans.",,,,,In Progress,ClearDoc,
+5,,Epic,E5 Asynchronous processing and reliability,"Queue-based jobs, outbox, idempotency, CQRS and migrations.",,,,,Done,ClearDoc,
+6,,Epic,"E6 Preview, comparison and download","Editing preview, processed previews, comparison and signed downloads.",,,,,Done,ClearDoc,
+7,,Epic,"E7 Security, privacy and retention","Session ownership, origin checks, deletion and expiry.",,,,,In Progress,ClearDoc,
+8,,Epic,"E8 Quality, CI/CD and documentation","Tests, Docker, GitHub Actions, Postman, C4 and the coursework deliverables.",,,,,In Progress,ClearDoc,
+9,,Epic,E9 Deployment and scaling,Future work beyond the local release.,,,,,To Do,ClearDoc,
+101,1,Story,US01 Upload and validate a PDF,"As a user, I want to upload a PDF so that I can watermark it.
+
+Acceptance criteria: Real PDF structure checked; 20 MB and 50-page limits; password-protected and damaged files refused with a clear message.",Highest,5,Dau Tuan Hoang,72,Done,ClearDoc,MoSCoW-Must
+102,1,Story,US02 Upload a PNG or JPEG as a single-page PDF,"As a user, I want to upload an image so that I get a watermarked PDF from it.
+
+Acceptance criteria: PNG/JPEG content verified; EXIF orientation applied; output is a one-page PDF.",Highest,3,Dau Tuan Hoang,72,Done,ClearDoc,MoSCoW-Must
+103,5,Story,US03 Submit a watermark job asynchronously,"As a user, I want processing to run in the background so that the page stays responsive.
+
+Acceptance criteria: POST /api/jobs returns 202 with a job ID; work is queued in RabbitMQ and done by the processing worker.",Highest,8,Dau Tuan Hoang,72,Done,ClearDoc,MoSCoW-Must
+104,5,Story,US04 Follow the job status,"As a user, I want to see real progress so that I know when my file is ready.
+
+Acceptance criteria: States QUEUED, PROCESSING, GENERATING_PREVIEW, COMPLETED, COMPLETED_WITH_PREVIEW_ERROR and FAILED; no invented percentages.",Highest,3,Dau Tuan Hoang,72,Done,ClearDoc,MoSCoW-Must
+105,5,Story,"US05 Outbox, idempotent consumers and a database per service","As the team, we want reliable messaging so that no job is lost or done twice.
+
+Acceptance criteria: Transactional outbox per service; duplicate deliveries ignored; each service owns its PostgreSQL database.",Highest,8,Dau Tuan Hoang,72,Done,ClearDoc,MoSCoW-Must
+106,2,Story,"US06 Add a text watermark with colour, size, opacity and rotation","As a user, I want to style my watermark text so that it fits my document.
+
+Acceptance criteria: Text up to 60 characters; colour, size 12-120 pt, opacity 0-100% and rotation -90 to 90 degrees applied in the export.",Highest,5,Dau Tuan Hoang,72,Done,ClearDoc,MoSCoW-Must
+107,6,Story,US07 Generate previews from the processed PDF,"As a user, I want previews made from the real result so that I can trust them.
+
+Acceptance criteria: Preview worker renders the processed PDF; a preview failure still allows the download.",Highest,5,Dau Tuan Hoang,72,Done,ClearDoc,MoSCoW-Must
+108,6,Story,US08 Download through a signed link,"As a user, I want a private download link so that only I can get my result.
+
+Acceptance criteria: Signed token valid for 15 minutes; invalid or expired tokens return 403.",Highest,3,Dau Tuan Hoang,72,Done,ClearDoc,MoSCoW-Must
+109,7,Story,US09 Keep each visitor's files private with an anonymous session,"As a user, I want my files to be visible only to me without creating an account.
+
+Acceptance criteria: Signed HttpOnly session cookie; another session gets 404 for my documents and jobs.",Highest,5,Dau Tuan Hoang,72,Done,ClearDoc,MoSCoW-Must
+110,7,Story,US10 Expire files after 24 hours,"As a user, I want my files removed automatically so that they are not kept longer than needed.
+
+Acceptance criteria: Cleanup worker removes expired originals, results and previews; expired jobs return 410.",Highest,3,Dau Tuan Hoang,72,Done,ClearDoc,MoSCoW-Must
+111,8,Story,US11 Run every service with Docker Compose behind an Nginx gateway,"As the team, we want one command to start the system so that everyone runs the same stack.
+
+Acceptance criteria: docker compose up starts gateway, frontend, APIs, workers, RabbitMQ, PostgreSQL and RustFS with health checks.",Highest,5,Dau Tuan Hoang,72,Done,ClearDoc,MoSCoW-Must
+112,1,Story,US12 Design the landing page and upload experience,"As a user, I want a clear start page so that I know what to upload and what happens next.
+
+Acceptance criteria: Drag-and-drop or browse; sample PDF; limits shown; how-it-works, benefits and FAQ sections.",Highest,5,Doan Khanh Dang,72,Done,ClearDoc,MoSCoW-Must
+113,3,Story,US13 Drag the watermark on the preview,"As a user, I want to move the watermark directly on the page so that I can place it exactly.
+
+Acceptance criteria: Outline can be dragged and moved with arrow keys; position stored as page percentages and used in the export.",Highest,5,Vo Thien Phuc,72,Done,ClearDoc,MoSCoW-Must
+114,3,Story,"US14 Apply the watermark to all, the current or selected pages","As a user, I want to choose pages so that other pages stay unchanged.
+
+Acceptance criteria: All, current page or ticked pages; unselected pages keep their content, appearance and rotation.",Highest,3,Vo Thien Phuc,72,Done,ClearDoc,MoSCoW-Must
+115,6,Story,US15 Move between steps with Back and Forward and restore the workspace,"As a user, I want to reload without losing my work.
+
+Acceptance criteria: Upload, customise and result steps follow browser history; reload restores the document, settings and job while they are valid.",High,3,Doan Khanh Dang,72,Done,ClearDoc,MoSCoW-Should
+116,4,Story,US16 Keep native PDF content above the watermark,"As a user, I want the watermark beneath text and images so that my document stays readable.
+
+Acceptance criteria: Vector watermark placed beneath text, frames and embedded images; a recognised solid page background moves below it.",Highest,8,Dau Tuan Hoang,72,Done,ClearDoc,MoSCoW-Must
+117,6,Story,US17 Zoom the preview from 50% to 300%,"As a user, I want to zoom so that I can check details.
+
+Acceptance criteria: Slider and Fit button; scrolling inside the preview; zoom never changes the export.",High,3,Doan Khanh Dang,72,Done,ClearDoc,MoSCoW-Should
+118,6,Story,US18 Compare original and processed pages,"As a user, I want to see before and after side by side.
+
+Acceptance criteria: Result and Compare views use server-rendered previews of the actual output.",High,3,Vo Thien Phuc,72,Done,ClearDoc,MoSCoW-Should
+119,2,Story,US19 Watermark with a logo or image and optional caption (server),"As a user, I want to use my own logo so that the watermark carries my brand.
+
+Acceptance criteria: PNG/JPEG up to 5 MB; asset snapshotted into the job; transparency kept; native text caption.",High,5,Dau Tuan Hoang,72,Done,ClearDoc,MoSCoW-Should
+120,2,Story,US20 Choose and manage image templates (interface),"As a user, I want to pick my logo template in the editor.
+
+Acceptance criteria: Template list with image thumbnails, expiry state and delete; preview shows the logo and caption.",High,3,Vo Thien Phuc,72,Done,ClearDoc,MoSCoW-Should
+121,2,Story,US21 Save named templates in the browser,"As a user, I want to reuse my watermark setup on other documents.
+
+Acceptance criteria: Up to 20 templates in browser storage; no file bytes stored; expired image templates disabled.",High,3,Doan Khanh Dang,72,Done,ClearDoc,MoSCoW-Should
+122,8,Story,US22 Smoke and integration test scripts,"As the team, we want end-to-end checks against the running stack.
+
+Acceptance criteria: Scripts cover upload, queue, watermark, previews, download, validation, idempotency and session isolation.",Highest,5,Dau Tuan Hoang,72,Done,ClearDoc,MoSCoW-Must
+123,8,Story,US23 Publish the code on GitHub and remove the legacy modes,"As the team, we want one clean, version-controlled scope.
+
+Acceptance criteria: Repository created; removal, OCR and background-mask modes removed; documentation aligned with the scope.",Highest,3,Dau Tuan Hoang,73,Done,ClearDoc,MoSCoW-Must
+124,4,Story,US24 Layout analysis for images and scanned pages,"As a user, I want text, tables, figures and colour panels kept above the watermark on images and scans.
+
+Acceptance criteria: Detection copy enhanced; text and table rules protected pixel by pixel; photos as whole rectangles; line art stroke by stroke; region counts reported.",Highest,13,Nguyen Ba Tan,73,Done,ClearDoc,MoSCoW-Must
+125,4,Story,US25 Clean letter edges without a paper halo,"As a user, I want the watermark to meet each letter cleanly.
+
+Acceptance criteria: Anti-aliased edges alpha-matted against local paper; JPEG noise and colour fringes left under the watermark.",High,5,Nguyen Ba Tan,73,Done,ClearDoc,MoSCoW-Should
+126,4,Story,US26 Outline detected regions on the preview,"As a user, I want to see what was detected so that I can trust the result.
+
+Acceptance criteria: Show/Hide detected regions toggles coloured outlines for text, tables, figures and panels.",High,2,Nguyen Ba Tan,73,Done,ClearDoc,MoSCoW-Should
+127,8,Story,US27 Continuous integration with GitHub Actions,"As the team, we want every push tested automatically.
+
+Acceptance criteria: Backend tests, frontend tests and build, Compose integration tests with Newman, and image publishing to GHCR on main.",Highest,5,Nguyen Ba Tan,73,Done,ClearDoc,MoSCoW-Must
+128,5,Story,US28 CQRS in the Job Service,"As the team, we want commands and queries separated so that the API stays thin and testable.
+
+Acceptance criteria: Submit and release commands, status, ownership and activity queries, each with a handler, DTOs and ports injected by FastAPI.",High,8,Nguyen Ba Tan,73,Done,ClearDoc,MoSCoW-Should
+129,5,Story,US29 Versioned SQL migrations,"As the team, we want schema changes recorded and repeatable.
+
+Acceptance criteria: Numbered migrations per service, applied once under an advisory lock and recorded in schema_migrations.",High,3,Nguyen Ba Tan,73,Done,ClearDoc,MoSCoW-Should
+130,7,Story,US30 Delete a document and everything derived from it,"As a user, I want to remove my file before it expires.
+
+Acceptance criteria: DELETE /api/documents/{id} returns 204; 409 while a job is active; afterwards 404 for the document and 410 for its jobs.",High,3,Nguyen Ba Tan,73,Done,ClearDoc,MoSCoW-Should
+131,7,Story,US31 Restrict browser access to the application origin,"As the team, we want cross-site requests refused.
+
+Acceptance criteria: CORS allows only PUBLIC_ORIGIN; mutations without the application Origin return 403.",High,1,Nguyen Ba Tan,73,Done,ClearDoc,MoSCoW-Should
+132,8,Story,US32 C4 diagrams and architecture decision records,"As a reader, I want to understand the architecture and why it was chosen.
+
+Acceptance criteria: Context, Container and Component diagrams, a dynamic view, deployment view and ADRs.",Highest,3,Nguyen Ba Tan,73,Done,ClearDoc,MoSCoW-Must
+133,8,Story,US33 Postman collection run with Newman,"As the team, we want repeatable API checks.
+
+Acceptance criteria: Success path, negative tests and delete lifecycle with assertions; runs headless in CI.",High,3,Nguyen Ba Tan,73,Done,ClearDoc,MoSCoW-Should
+134,8,Story,US34 Frontend unit tests with Vitest,"As the team, we want the editor logic tested.
+
+Acceptance criteria: Tests for workspace restore, placement, validation, image resizing and formats.",High,2,Nguyen Ba Tan,73,Done,ClearDoc,MoSCoW-Should
+135,4,Story,US35 Keep red seals and dotted leader lines above the watermark,"As a user of official forms, I want stamps and dotted lines to stay visible.
+
+Acceptance criteria: Seal ink kept stroke by stroke while the watermark shows through the paper inside; grouped dots kept, lone dust dropped.",High,8,Nguyen Ba Tan,74,Done,ClearDoc,MoSCoW-Should
+136,2,Story,US36 Simpler editor in clear steps with a template library,"As a user, I want fewer, clearer controls.
+
+Acceptance criteria: Watermark (Text or Image), Position, Style, Note line, Pages and Your templates; Save as template stores the whole setup.",High,8,Nguyen Ba Tan,74,Done,ClearDoc,MoSCoW-Should
+137,3,Story,US37 Pick a corner or side from a nine-spot grid,"As a user, I want quick placement that never leaves the page.
+
+Acceptance criteria: Nine presets plus dragging; the rotated watermark always stays inside the 24 pt margin in preview and export.",Highest,3,Nguyen Ba Tan,74,Done,ClearDoc,MoSCoW-Must
+138,2,Story,US38 Add a note line on every page,"As a user, I want a small notice such as ""Do not copy"" on each page.
+
+Acceptance criteria: Top or bottom, left/centre/right, 6-24 pt, italic, printed on top of all page content.",High,5,Nguyen Ba Tan,74,Done,ClearDoc,MoSCoW-Should
+139,2,Story,US39 Write watermark text in Vietnamese or English,"As a Vietnamese user, I want my text drawn exactly as typed.
+
+Acceptance criteria: Noto Sans embedded in the export and loaded in the preview; unsupported characters and line breaks rejected.",High,5,Nguyen Ba Tan,74,Done,ClearDoc,MoSCoW-Should
+140,1,Story,US40 Upload any common image format,"As a user, I want to upload phone photos and web images directly.
+
+Acceptance criteria: WebP, AVIF, HEIC, GIF, BMP and TIFF converted on upload; multi-page TIFF becomes a PDF; large photos scaled down.",High,5,Nguyen Ba Tan,74,Done,ClearDoc,MoSCoW-Should
+141,2,Story,US41 Scale down large watermark images automatically,"As a user, I want big logos accepted instead of refused.
+
+Acceptance criteria: Images up to 50 MB resized in the browser to 2,000 px or 5 MB before upload, keeping PNG transparency.",High,2,Nguyen Ba Tan,74,Done,ClearDoc,MoSCoW-Should
+142,6,Story,US42 Keep the preview docked and fitted to the window,"As a user, I want to see the whole page while I change settings.
+
+Acceptance criteria: Desktop preview stays in place while the controls scroll; 100% shows the whole page; phones keep a stacked layout.",Medium,2,Nguyen Ba Tan,74,Done,ClearDoc,MoSCoW-Could
+143,8,Story,"US43 Group report, demonstration video and presentation","As the team, we want to submit and present the project.
+
+Acceptance criteria: Report (Word and PDF) with the six sections, video with timestamps, slides, AI declaration and contribution evidence.",Highest,5,Nguyen Ba Tan,74,In Progress,ClearDoc,MoSCoW-Must
+144,9,Story,US44 Deploy to the cloud (Vercel and Railway),"As a user, I want to use ClearDoc without installing anything.
+
+Acceptance criteria: Frontend on Vercel, services on Railway, HTTPS, managed secrets and a public URL.",Medium,8,,,To Do,ClearDoc,MoSCoW-Could
+145,9,Story,US45 Split large scanned documents across several workers,"As a user, I want 50-page scans processed reliably and quickly.
+
+Acceptance criteria: Page chunks processed in parallel and merged; measured against the 60-second processing limit.",Medium,8,,,To Do,ClearDoc,MoSCoW-Could
+146,7,Story,US46 User accounts through an identity provider (JWT),"As a returning user, I want my documents kept in an account.
+
+Acceptance criteria: Established identity provider; APIs validate issuer, audience, signature and expiry.",Medium,8,,,To Do,ClearDoc,MoSCoW-Could
+147,4,Story,US47 Local paper tint inside stamps,"As a user, I want no pink fragments where a seal overlaps text.
+
+Acceptance criteria: Coverage measured against the local paper colour inside stamp outlines.",Medium,3,,,To Do,ClearDoc,MoSCoW-Could
+148,2,Story,US48 Tiled watermark pattern,"As a user, I want the watermark repeated across the page.
+
+Acceptance criteria: Grid of repeated text or logo with spacing and rotation; same layering rules.",Medium,3,,,To Do,ClearDoc,MoSCoW-Could
+149,9,Story,US49 Monitoring dashboards and alerts,"As an operator, I want to see queue depth, failures and latency.
+
+Acceptance criteria: Metrics and traces exported; alerts for failed jobs and dead letters.",Medium,5,,,To Do,ClearDoc,MoSCoW-Could
